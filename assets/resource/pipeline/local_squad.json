@@ -188,5 +188,25 @@
                 "threshold": 0.88
             }
         }
+    },
+    "LocalSquad_TicketBalance": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["local_squad_ticket_balance.png"],
+                "roi": [1065, 8, 65, 55],
+                "threshold": 0.9
+            }
+        }
+    },
+    "LocalSquad_AutoRepeatChecked": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["local_cow_repeat_checked.png"],
+                "roi": [535, 230, 65, 65],
+                "threshold": 0.9
+            }
+        }
     }
 }

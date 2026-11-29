@@ -53,11 +53,12 @@ class RefreshReplay(ArenaModel):
 
 
 class DungeonExitReplay(DailySweep):
-    def __init__(self, stuck=False):
+    def __init__(self, stuck=False, reward_point=(640, 680), ignore_first=True):
         super().__init__()
         self.state = "reward"
         self.clock = 0
         self.stuck = stuck
+        self.reward_point, self.ignore_first = reward_point, ignore_first
         self.clicks = []
         self.frames = 0
 
@@ -76,8 +77,8 @@ class DungeonExitReplay(DailySweep):
     def click(self, x, y, delay=.5):
         self.clicks.append((x, y))
         if self.state == "reward":
-            assert (x, y) == (640, 680)
-            if not self.stuck and len(self.clicks) > 1:
+            assert (x, y) == self.reward_point
+            if not self.stuck and (not self.ignore_first or len(self.clicks) > 1):
                 self.state = "dialog"
         elif self.state == "dialog":
             assert (x, y) == (1151, 71)
@@ -138,7 +139,7 @@ class ModalConfirmationTests(unittest.TestCase):
         self.assertLessEqual(len(model.clicks), 3)
 
     def test_stonehenge_closes_existing_reward_before_searching_for_entry(self):
-        model = DungeonExitReplay()
+        model = DungeonExitReplay(reward_point=(640, 550), ignore_first=False)
         action = StonehengeGate()
         action.context = NS(get_node_data=lambda name: {"enabled": True},
                             override_next=Mock(return_value=True))
@@ -147,6 +148,7 @@ class ModalConfirmationTests(unittest.TestCase):
         action.click, action.log = model.click, lambda *args: None
         self.assertTrue(action.execute())
         self.assertEqual(model.state, "list")
+        self.assertEqual(model.clicks[0], (640, 550))
         action.context.override_next.assert_called_once_with("Local_DungeonAfter", ["副本_点击巨石阵"])
 
     def test_raid_waits_for_stable_page_before_sending_first_input(self):

@@ -227,11 +227,14 @@ class SquadModel(SquadDaily):
         super().__init__()
         self.param = {'limit': 1}
         self.free, self.state = free, 'start'
+        self.tickets = 4
         self.events = []
 
     def capture(self): pass
     def pause(self, *args): pass
     def log(self, *args): pass
+    def node(self, name): return None
+    def ticket_balance(self): return self.tickets
 
     def ocr(self, *args, **kwargs):
         return [row('开始匹配 1/1' if self.free else '0 开始匹配')]
@@ -239,7 +242,7 @@ class SquadModel(SquadDaily):
     def find(self, pattern, roi=None):
         import re
         visible = {'start': ['开始匹配'], 'confirm': ['是否前往小队副本房间?', '确认'],
-                   'result': ['CLEAR', '返回'], 'returned': []}[self.state]
+                   'result': ['CLEAR', '返回'], 'returned': ['开始匹配']}[self.state]
         return next((row(t, tag=t) for t in visible if re.search(pattern, t)), None)
 
     def click(self, x, y, delay=.5):
@@ -249,6 +252,8 @@ class SquadModel(SquadDaily):
     def click_row(self, item, delay=.5):
         self.events.append(item.tag)
         self.state = 'returned' if item.tag == '返回' else 'result'
+        if item.tag == '返回':
+            self.free = False
 
 
 class NewDailyTests(unittest.TestCase):

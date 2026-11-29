@@ -272,7 +272,7 @@ class SeasonalTests(unittest.TestCase):
                 if row.text == "制作": self.result_open = True
             def click(self, x, y, delay=.5):
                 if self.result_open:
-                    assert (x,y) == (640,680)
+                    assert (x,y) == (640,550)
                     self.result_open = False
                 else:
                     super().click(x,y,delay)

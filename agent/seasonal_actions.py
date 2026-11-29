@@ -335,6 +335,19 @@ class BingoCraft(SeasonalScreen):
 class RaidSweep(SeasonalScreen):
     label = "个人突袭扫荡"
     timeout = 300
+    reward_roi = (480, 260, 320, 75)
+
+    def restore_sweep_view(self):
+        if not self.find(r"^练习战斗$", (510, 640, 165, 50)):
+            return False
+        # In the observed practice-on screenshot the switch's right thumb is
+        # solid light pixels. Normal mode has a dark background/text here.
+        thumb = self.image[659:670, 645:656]
+        if int((thumb.min(axis=2) > 140).sum()) < 90:
+            return False
+        self.log("已确认练习模式开启，关闭练习开关后重新核对次数；不提交扫荡")
+        self.click(650, 664, 1)
+        return True
 
     def ticket_balance(self):
         # Extra vertical padding made detection drop the leading 1 from 15.
@@ -404,6 +417,8 @@ class RaidSweep(SeasonalScreen):
                         return current
                 else:
                     previous, stable_since = None, None
+                    if self.restore_sweep_view():
+                        continue
             else:
                 previous, stable_since = None, None
             self.pause(.6)
@@ -431,6 +446,9 @@ class RaidSweep(SeasonalScreen):
                 last_tickets, last_free = self.ticket_balance(), self.free_remaining()
                 if last_tickets != before:
                     raise RuntimeError("免费扫荡后门票变化，停止后续操作")
+                if last_free is None and self.restore_sweep_view():
+                    stable = 0
+                    continue
                 decreased = last_free == before_free - 1
                 # A pending write is observed, never resubmitted. Preserve the
                 # existing last-free-entry recovery when the reward was missed.

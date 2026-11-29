@@ -69,7 +69,7 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "CenterClick"
+                "custom_action": "LocalGemOpenMenu"
             }
         },
         "post_delay": 1000
