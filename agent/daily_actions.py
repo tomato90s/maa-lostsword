@@ -1143,6 +1143,7 @@ class SquadDaily(ScreenAction):
 SHOP_EXCHANGE_CATEGORIES = (
     "商品-交易所-消耗品", "商品-交易所-突袭", "商品-交易所-公会",
     "商品-交易所-竞技场", "商品-交易所-夏日币", "商品-交易所-南瓜币",
+    "商品-交易所-驯鹿币",
 )
 
 
@@ -1179,8 +1180,8 @@ class ShopExchangeFinish(CustomAction):
                     raise RuntimeError("无法确认交易所分类开关")
                 if enabled:
                     pending.append(name)
-            # Summer currency is an optional event tab and can disappear.
-            missing = [name for name in pending if name not in ("商品-交易所-夏日币", "商品-交易所-南瓜币")]
+            # Optional event tabs can disappear; the sidebar search runs first.
+            missing = [name for name in pending if name not in ("商品-交易所-夏日币", "商品-交易所-南瓜币", "商品-交易所-驯鹿币")]
             if missing:
                 raise RuntimeError("已开启分类尚未处理: " + "、".join(missing))
             if pending:

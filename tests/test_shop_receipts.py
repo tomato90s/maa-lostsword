@@ -106,6 +106,22 @@ class ShopReceiptTests(unittest.TestCase):
             self.run_model(model)
         self.assertEqual((model.commits, model.records), (0, []))
 
+    def test_mixed_summary_starts_after_actual_icon_without_clipping_long_amount(self):
+        model = ShopBatch()
+        def template(image, *args):
+            positions = {"local_shop_total_token.png": (1005, 22), "local_shop_total_gold.png": (1125, 27)}
+            if image in positions:
+                x, width = positions[image]
+                return NS(best_result=NS(box=NS(x=x, w=width)))
+        model.template = template
+        crops = []
+        def number(roi):
+            crops.append(roi)
+            return {(790, 541, 215, 36): 20, (1027, 541, 98, 36): 11400000}[roi]
+        model.number = number
+        self.assertEqual(model.summary(), {"信物": 20, "金币": 11400000})
+        self.assertEqual(crops, [(790, 541, 215, 36), (1027, 541, 98, 36)])
+
     def test_premium_or_unknown_selected_currency_cannot_commit(self):
         for currency in ("钻石", "unknown"):
             model = Replay()
@@ -180,6 +196,44 @@ class ShopReceiptTests(unittest.TestCase):
             self.run_model(model)
         self.assertEqual((model.commits,model.records[-1]["status"]),(0,"unknown"))
 
+    def test_reopening_default_selection_is_restored_before_receipt_comparison(self):
+        model = Replay()
+        for item, y in zip(model.items, (178, 354)):
+            item["y"] = y
+        model.records.append({"status": "unknown", "before": {"金币": 10000, "钻石": 1000, "分类代币": 1000},
+                              "cost": {"金币": 100, "信物": 20}, "items": copy.deepcopy(model.items)})
+        model.items.extend([dict(name="时间卷轴", currency="金币", selected=True,
+                                 quantity=2, maximum=2, price=5000000, y=442),
+                            dict(name="褪色的宝石自选箱", currency="钻石", selected=False,
+                                 quantity=0, maximum=2, price=0, y=266)])
+        toggles = []
+        def click(x, y, delay=.5):
+            if x == 151:
+                item = next(item for item in model.items if item.get("y") == y)
+                toggles.append(item["name"])
+                item.update(selected=False, quantity=0, price=0)
+        model.click = click
+        model.scroll = lambda top=False: None
+        model.rows = lambda: copy.deepcopy(model.items)
+        model.walk = lambda configure=False: ShopBatch.walk(model, configure)
+        model.summary = lambda: totals(model.items)
+        model.param["reconcile_only"] = True
+        self.assertTrue(self.run_model(model))
+        self.assertEqual(toggles, ["时间卷轴"])
+        self.assertEqual((model.commits, model.records[-1]["status"]), (0, "not_applied"))
+
+    def test_changed_price_stock_or_product_still_cannot_clear_pending_receipt(self):
+        for changed in ("price", "maximum", "name", "currency"):
+            with self.subTest(changed=changed):
+                model = Replay()
+                model.records.append({"status": "unknown", "before": {"金币": 10000, "钻石": 1000, "分类代币": 1000},
+                                      "cost": {"金币": 100, "信物": 20}, "items": copy.deepcopy(model.items)})
+                model.items[0][changed] = {"price": 101, "maximum": 1, "name": "时间卷轴", "currency": "信物"}[changed]
+                model.param["reconcile_only"] = True
+                with self.assertRaisesRegex(RuntimeError, "剩余数量或总价"):
+                    self.run_model(model)
+                self.assertEqual((model.commits, model.records[-1]["status"]), (0, "unknown"))
+
     def test_missed_tap_can_retry_once_only_after_unapplied_proof(self):
         class LostTapReplay(Replay):
             presses = 0
@@ -201,6 +255,17 @@ class ShopReceiptTests(unittest.TestCase):
         pipeline = json.loads((ROOT / "assets/resource/pipeline/商店.json").read_text("utf-8"))
         node = pipeline["Local_ShopPumpkinBatch"]
         self.assertEqual(node["action"]["param"]["custom_action_param"]["category"], "南瓜币")
+
+    def test_reindeer_batch_uses_its_own_currency_and_daily_tickets_only(self):
+        self.assertTrue(product_allowed("驯鹿币", "驯鹿票券", "金币"))
+        for name in ("轮盘券", "Boss Raid Ticket"):
+            self.assertTrue(product_allowed("驯鹿币", name, "驯鹿币"))
+            self.assertFalse(product_allowed("驯鹿币", name, "南瓜币"))
+            self.assertFalse(product_allowed("驯鹿币", name, "钻石"))
+        for name in ("褪色的宝石自选箱", "褪色的宝石箱", "角色召唤券"):
+            self.assertFalse(product_allowed("驯鹿币", name, "驯鹿币"))
+        pipeline = json.loads((ROOT / "assets/resource/pipeline/商店.json").read_text("utf-8"))
+        self.assertEqual(pipeline["Local_ShopReindeerBatch"]["action"]["param"]["custom_action_param"]["category"], "驯鹿币")
 
     def test_four_enabled_categories_use_verified_batch_action(self):
         pipeline = json.loads((ROOT / "assets/resource/pipeline/商店.json").read_text("utf-8"))

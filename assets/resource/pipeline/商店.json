@@ -297,6 +297,8 @@
             "[JumpBack]商品-交易所-竞技场",
             "[JumpBack]商品-交易所-夏日币",
             "[JumpBack]商品-交易所-南瓜币",
+            "[JumpBack]商品-交易所-驯鹿币",
+            "[JumpBack]Local_ShopScrollCategories",
             "Local_ShopExchangeDone"
         ],
         "$__mpe_code": {
@@ -3644,6 +3646,26 @@
     "Local_ShopPumpkinBatch": {
         "recognition": {"type": "OCR", "param": {"expected": ["批量购买"], "roi": [95, 640, 185, 65]}},
         "action": {"type": "Custom", "param": {"custom_action": "LocalShopBatch", "custom_action_param": {"category": "南瓜币"}}},
+        "next": [],
+        "on_error": ["LocalTaskFailed"]
+    },
+    "商品-交易所-驯鹿币": {
+        "enabled": false,
+        "max_hit": 1,
+        "recognition": {"type": "OCR", "param": {"expected": ["^驯鹿币$"], "roi": [90, 140, 180, 500]}},
+        "action": {"type": "Custom", "param": {"custom_action": "LocalShopCategoryClick"}},
+        "next": ["Local_ShopReindeerBatch"],
+        "on_error": ["LocalTaskFailed"]
+    },
+    "Local_ShopReindeerBatch": {
+        "recognition": {"type": "OCR", "param": {"expected": ["批量购买"], "roi": [95, 640, 185, 65]}},
+        "action": {"type": "Custom", "param": {"custom_action": "LocalShopBatch", "custom_action_param": {"category": "驯鹿币"}}},
+        "next": [],
+        "on_error": ["LocalTaskFailed"]
+    },
+    "Local_ShopScrollCategories": {
+        "recognition": {"type": "OCR", "param": {"expected": ["^商店$"], "roi": [65, 12, 100, 55]}},
+        "action": {"type": "Custom", "param": {"custom_action": "LocalShopCategoryScroll"}},
         "next": [],
         "on_error": ["LocalTaskFailed"]
     },

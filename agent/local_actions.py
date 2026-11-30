@@ -282,7 +282,7 @@ class GuildDonation(DailySweep):
     def run(self, context, argv):
         try:
             self.context, self.argv = context, argv
-            self.deadline = time.monotonic() + 30
+            self.deadline = time.monotonic() + 60
             return self.execute()
         except Exception as exc:
             print(f"[公会捐献] {exc}", flush=True)
@@ -310,6 +310,18 @@ class GuildDonation(DailySweep):
             raise RuntimeError("无法结束已完成的捐献分支")
         return True
 
+    def wait_quota(self, scope):
+        # A notification can cover the title while the donation count changes.
+        # Only observe until both page identity and the count are readable.
+        until = time.monotonic() + 15
+        while time.monotonic() < until:
+            self.capture()
+            current = self.quota(scope)
+            if current is not None:
+                return current
+            self.pause(.4)
+        return None
+
     def execute(self):
         param = json.loads(self.argv.custom_action_param or "{}")
         scope = param["scope"]
@@ -321,8 +333,7 @@ class GuildDonation(DailySweep):
             if any(int(legacy.get(key, 0)) > 0 for key in ("coin", "token")):
                 raise RuntimeError("公会捐献仍使用旧界面配置，请关闭并重新打开助手；本次未执行捐献")
             return self.disable()
-        self.capture()
-        before = self.quota(scope)
+        before = self.wait_quota(scope)
         if before is None:
             raise RuntimeError("无法确认捐献次数，不发送点击")
         key = self.context.get_task_job().job_id, scope
@@ -338,19 +349,27 @@ class GuildDonation(DailySweep):
         allowed = min(limit - used, before[1] - before[0])
         button_roi = [420, 575, 110, 75] if scope == "coin" else [860, 575, 120, 75]
         for attempt in range(2):
-            self.capture()
-            if self.quota(scope) != before:
+            if self.wait_quota(scope) != before:
                 raise RuntimeError("发送点击前捐献次数发生变化，停止核对")
             button = self.find(r"^捐献$", button_roi)
             if button is None:
                 raise RuntimeError("未确认捐献按钮，不发送点击")
             self.click_text(button)
-            until = time.monotonic() + 6
+            until = time.monotonic() + 20
             current = None
+            reward_dismissed = False
             while time.monotonic() < until:
                 self.capture()
                 if self.find(r"已获得道具|领取成功", [350, 80, 650, 320]):
-                    self.click(640, 680)
+                    if not reward_dismissed:
+                        self.pause(1)
+                        self.capture()
+                        if self.find(r"已获得道具|领取成功", [350, 80, 650, 320]):
+                            self.click(640, 550)
+                            reward_dismissed = True
+                    # Wait for the fade-out; never tap through to the page below.
+                    current = None
+                    self.pause(.4)
                     continue
                 if self.find(r"资源不足|材料不足|货币不足", [350, 230, 650, 280]):
                     raise RuntimeError("捐献资源不足，停止")

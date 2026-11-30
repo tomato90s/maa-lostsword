@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from maa.pipeline import JTemplateMatch
-from agent.daily_actions import ScreenAction
+from agent.daily_actions import ScreenAction, SHOP_EXCHANGE_CATEGORIES
 
 
 CURRENCY_IMAGES = {
@@ -15,6 +15,7 @@ CURRENCY_IMAGES = {
     "信物": "shop_xinwu.png",
     "突袭币": "local_shop_raid.png",
     "南瓜币": "local_shop_pumpkin.png",
+    "驯鹿币": "local_shop_reindeer.png",
     "公会币": "shop_gonghuibi.png",
     "竞技场币": "shop_jingjichangbi.png",
     "钻石": "piliang_zuanshi.png",
@@ -28,6 +29,7 @@ PRODUCTS = {
     "公会": {"公会币": ("褪色的宝石箱", "经验值宝箱", "金币宝箱")},
     "竞技场": {"竞技场币": ("竞技场补给箱",)},
     "南瓜币": {"金币": ("南瓜票券",), "南瓜币": ("轮盘券", "Boss Raid Ticket")},
+    "驯鹿币": {"金币": ("驯鹿票券",), "驯鹿币": ("轮盘券", "Boss Raid Ticket")},
 }
 CATEGORY_BALANCES = {
     "消耗品": ((825, 12, 110, 44), "local_shop_top_token.png", "信物"),
@@ -35,6 +37,7 @@ CATEGORY_BALANCES = {
     "公会": ((1110, 12, 95, 44), "local_shop_top_guild.png", "公会"),
     "竞技场": ((1110, 12, 95, 44), "local_shop_top_arena.png", "竞技"),
     "南瓜币": ((980, 12, 90, 44), "local_shop_top_pumpkin.png", "南瓜"),
+    "驯鹿币": ((980, 12, 90, 44), "local_shop_top_reindeer.png", "驯鹿"),
 }
 
 
@@ -198,17 +201,20 @@ class ShopBatch(ScreenAction):
 
     def summary(self):
         icons = []
-        summary_images = {**CURRENCY_IMAGES, "金币": "local_shop_total_gold.png", "信物": "local_shop_total_token.png", "突袭币": "local_shop_total_raid.png", "公会币": "local_shop_total_guild.png", "竞技场币": "local_shop_total_arena.png", "南瓜币": "local_shop_total_pumpkin.png"}
+        summary_images = {**CURRENCY_IMAGES, "金币": "local_shop_total_gold.png", "信物": "local_shop_total_token.png", "突袭币": "local_shop_total_raid.png", "公会币": "local_shop_total_guild.png", "竞技场币": "local_shop_total_arena.png", "南瓜币": "local_shop_total_pumpkin.png", "驯鹿币": "local_shop_total_reindeer.png"}
         for currency, image in summary_images.items():
             hit = self.template(image, (785, 538, 375, 45), .85)
             if hit:
                 box = hit.best_result.box
-                icons.append((box.x if hasattr(box, "x") else box[0], currency))
+                x, width = (box.x, box.w) if hasattr(box, "x") else (box[0], box[2])
+                icons.append((x, x + width, currency))
         values, start = {}, 790
-        for x, currency in sorted(icons):
+        for x, end, currency in sorted(icons):
             value = self.number((start, 541, max(1, x - start), 36))
             values[currency] = value
-            start = x + 30
+            # The next amount can start immediately after a narrow token icon.
+            # A fixed 30px offset clipped the leading digits of 11,400,000.
+            start = end
         if values.get("钻石", 0):
             raise RuntimeError("结算包含钻石，不购买")
         return {name: value for name, value in values.items() if value}
@@ -257,7 +263,7 @@ class ShopBatch(ScreenAction):
                 and not self.popup())
 
     def selected_category(self):
-        rows = self.ocr(r"^(?:消耗品|突袭|公会|竞技场|灵魂|夏日币|南瓜币)$", (90, 140, 180, 510))
+        rows = self.ocr(r"^(?:消耗品|突袭|公会|竞技场|灵魂|夏日币|南瓜币|驯鹿币)$", (90, 140, 180, 510))
         selected = []
         for row in rows:
             y = row.box.y + row.box.h // 2
@@ -290,11 +296,34 @@ class ShopBatch(ScreenAction):
                 self.pause(2)
         return False
 
+    def find_category_tab(self, pattern):
+        self.capture()
+        if not self.exchange_page():
+            raise RuntimeError("未确认交易所页面，不滚动分类")
+        tab = self.find(pattern, (90, 140, 180, 500))
+        if tab:
+            return tab
+        # Event currencies can be below the visible sidebar. Search from the
+        # top, using fresh coordinates after every navigation-only scroll.
+        self.swipe(171, 220, 171, 580)
+        for step in range(6):
+            self.capture()
+            if not self.exchange_page():
+                raise RuntimeError("滚动分类期间离开交易所，停止导航")
+            tab = self.find(pattern, (90, 140, 180, 500))
+            if tab:
+                return tab
+            if step < 5:
+                self.swipe(171, 580, 171, 260)
+        return None
+
     def select_category(self):
         for attempt in range(2):
             self.capture()
             current = self.selected_category() if self.exchange_page() else None
             category = self.find("^" + re.escape(self.category) + "$", (90, 140, 180, 510))
+            if category is None and current is not None:
+                category = self.find_category_tab("^" + re.escape(self.category) + "$")
             # Re-send only a navigation tap, and only on an observed old tab.
             if current is not None and current != self.category and category:
                 self.click_row(category, .8)
@@ -371,7 +400,10 @@ class ShopBatch(ScreenAction):
         if not button:
             raise RuntimeError("未能重新核对商品剩余上限")
         self.open_batch()
-        items = self.walk(configure=False)
+        # Reopening restores the game's default selections (for example time
+        # scrolls). Restore our approved selection before comparing the exact
+        # quantities, stock limits, prices and totals to the pending receipt.
+        items = self.walk(configure=True)
         fields = ("name", "currency", "quantity", "maximum", "price")
         signature = lambda rows: sorted(tuple(item[key] for key in fields) for item in rows if item["selected"] and item["quantity"])
         if (signature(items) != signature(previous["items"])
@@ -466,4 +498,20 @@ class ShopBatch(ScreenAction):
         raise RuntimeError("已提交一次购买，结果未确认，不再次购买")
 
 
-ACTIONS = {"LocalShopBatch": ShopBatch()}
+class ShopCategoryScroll(ShopBatch):
+    label = "交易所分类查找"
+    timeout = 90
+
+    def execute(self):
+        pending = [name.rsplit("-", 1)[1] for name in SHOP_EXCHANGE_CATEGORIES
+                   if self.context.get_node_data(name).get("enabled") is True]
+        if pending:
+            pattern = "^(?:" + "|".join(map(re.escape, pending)) + ")$"
+            if self.find_category_tab(pattern):
+                return True  # The parent chain now sees the pending tab.
+        if not self.context.override_pipeline({self.argv.node_name: {"enabled": False}}):
+            raise RuntimeError("无法结束交易所分类查找")
+        return True
+
+
+ACTIONS = {"LocalShopBatch": ShopBatch(), "LocalShopCategoryScroll": ShopCategoryScroll()}
