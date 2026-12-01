@@ -31,13 +31,17 @@ PRODUCTS = {
     "南瓜币": {"金币": ("南瓜票券",), "南瓜币": ("轮盘券", "Boss Raid Ticket")},
     "驯鹿币": {"金币": ("驯鹿票券",), "驯鹿币": ("轮盘券", "Boss Raid Ticket")},
 }
+TOKEN_BALANCE = (825, 12, 110, 44)
+EXCHANGE_BALANCE = (1110, 12, 95, 44)
+EVENT_BALANCE = (980, 12, 90, 44)
+PUMPKIN_RIGHT_BALANCE = (1114, 18, 87, 30)
 CATEGORY_BALANCES = {
-    "消耗品": ((825, 12, 110, 44), "local_shop_top_token.png", "信物"),
-    "突袭": ((1110, 12, 95, 44), "local_shop_top_raid.png", "突袭"),
-    "公会": ((1110, 12, 95, 44), "local_shop_top_guild.png", "公会"),
-    "竞技场": ((1110, 12, 95, 44), "local_shop_top_arena.png", "竞技"),
-    "南瓜币": ((980, 12, 90, 44), "local_shop_top_pumpkin.png", "南瓜"),
-    "驯鹿币": ((980, 12, 90, 44), "local_shop_top_reindeer.png", "驯鹿"),
+    "消耗品": ((TOKEN_BALANCE,), "local_shop_top_token.png", "信物"),
+    "突袭": ((EXCHANGE_BALANCE,), "local_shop_top_raid.png", "突袭"),
+    "公会": ((EXCHANGE_BALANCE,), "local_shop_top_guild.png", "公会"),
+    "竞技场": ((EXCHANGE_BALANCE,), "local_shop_top_arena.png", "竞技"),
+    "南瓜币": ((EVENT_BALANCE, PUMPKIN_RIGHT_BALANCE), "local_shop_top_pumpkin.png", "南瓜"),
+    "驯鹿币": ((EVENT_BALANCE,), "local_shop_top_reindeer.png", "驯鹿"),
 }
 
 
@@ -278,23 +282,28 @@ class ShopBatch(ScreenAction):
         return selected[0] if len(selected) == 1 else None
 
     def category_ready(self):
+        """Return the balance region next to the verified icon on this frame."""
         if not self.exchange_page() or self.selected_category() != self.category:
-            return False
-        roi, icon, _ = CATEGORY_BALANCES[self.category]
-        return bool(self.template(icon, (roi[0] - 55, 8, 65, 50), .88))
+            return None
+        regions, icon, _ = CATEGORY_BALANCES[self.category]
+        for roi in regions:
+            if self.template(icon, (roi[0] - 55, 8, 65, 50), .88):
+                return roi
+        return None
 
     def wait_category(self):
         # A successful screenshot can follow an internal ADB reconnect. Always
         # re-establish the selected tab AND currency on two fresh frames.
-        hits = 0
+        previous = None
         for attempt in range(6):
             self.capture()
-            hits = hits + 1 if self.category_ready() else 0
-            if hits == 2:
-                return True
+            region = self.category_ready()
+            if region and region == previous:
+                return region
+            previous = region
             if attempt < 5:
                 self.pause(2)
-        return False
+        return None
 
     def find_category_tab(self, pattern):
         self.capture()
@@ -335,8 +344,9 @@ class ShopBatch(ScreenAction):
         raise RuntimeError(f"未确认已切到{self.category}且显示对应代币，本次不购买")
 
     def category_balance(self):
-        roi, _, keyword = CATEGORY_BALANCES[self.category]
-        if not self.wait_category():
+        _, _, keyword = CATEGORY_BALANCES[self.category]
+        roi = self.wait_category()
+        if not roi:
             raise RuntimeError(f"未确认{self.category}分类及币种，停止读取余额")
         for attempt in range(2):
             readings, texts = [], []
@@ -349,7 +359,8 @@ class ShopBatch(ScreenAction):
             if attempt == 0:
                 self.pause(2)
                 self.capture()
-                if not self.category_ready():
+                roi = self.category_ready()
+                if not roi:
                     raise RuntimeError(f"读取余额期间{self.category}页面或币种发生变化")
         # Abbreviations, a '+' attached by OCR, or conflicting readings are not
         # exact balances. Read the actual currency details rather than guess.

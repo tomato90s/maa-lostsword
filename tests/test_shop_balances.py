@@ -16,8 +16,9 @@ class BalanceReplay(ShopBatch):
     def capture(self): pass
     def pause(self, *args): pass
     def log(self, *args): pass
-    def wait_category(self): return True
-    def category_ready(self): return True
+    def exchange_page(self): return True
+    def selected_category(self): return self.category
+    def template(self, name, roi, threshold): return True
     def ocr(self, *args, **kwargs): return [NS(text=self.text)]
     def click(self, x, y, delay=.5): self.clicks.append((x, y))
     def number(self, roi):
@@ -31,6 +32,22 @@ class BalanceReplay(ShopBatch):
 
 
 class ShopBalanceTests(unittest.TestCase):
+    def test_pumpkin_amount_and_details_use_the_slot_with_its_icon(self):
+        for balance_region in ((980, 12, 90, 44), (1114, 18, 87, 30)):
+            with self.subTest(region=balance_region):
+                action = BalanceReplay(text="1,670", title="南瓜币")
+                action.category = "南瓜币"
+                action.template = lambda name, roi, threshold: (
+                    name == "local_shop_top_pumpkin.png"
+                    and roi[0] == balance_region[0] - 55 and threshold == .88)
+                action.ocr = Mock(wraps=action.ocr)
+                self.assertEqual(action.category_balance(), 1670)
+                self.assertTrue(all(call.args[1] == balance_region for call in action.ocr.call_args_list))
+                self.assertEqual(action.clicks, [])
+                action.text = "18万"
+                self.assertEqual(action.category_balance(), 181500)
+                self.assertEqual(action.clicks, [(balance_region[0] - 20, 34)])
+
     def test_abbreviated_balance_uses_exact_item_details(self):
         action = BalanceReplay()
         self.assertEqual(action.category_balance(), 181500)
