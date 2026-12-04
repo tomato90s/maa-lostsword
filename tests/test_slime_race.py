@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent.slime_race_actions import (SlimeRace, balanced_allocation, expected_reward, pending_race,
+from agent.slime_race_actions import (SlimeRace, balanced_allocation, expected_reward, match_result_rows, pending_race,
                                      race_seconds, settled_allocations, settled_result, week_spent, ROW_Y, RANK_REWARDS)
 
 
@@ -268,6 +268,38 @@ class SlimeRaceTests(unittest.TestCase):
             replay.wait_and_play(None)
         self.assertEqual(opened,[4])
         self.assertEqual(len(replay.commits),1)
+
+    def test_result_row_matching_tolerates_single_char_ocr_typo_but_rejects_unrelated(self):
+        expected = ["蠕动怪", "草地骑士", "暗黑力量战士", "姆巴嗽", "绿色汽水"]
+        rows = [
+            NS(text="绿色汽水", box=NS(y=220, h=24)),
+            NS(text="X2", box=NS(y=220, h=24)),
+            NS(text="蠕动怪", box=NS(y=300, h=24)),
+            NS(text="姆巴嘭", box=NS(y=380, h=24)),
+            NS(text="暗黑力量战士", box=NS(y=460, h=24)),
+            NS(text="草地骑士", box=NS(y=540, h=24)),
+        ]
+        matched = match_result_rows(expected, rows)
+        self.assertEqual(matched["姆巴嗽"].text, "姆巴嘭")
+        self.assertEqual(set(matched), set(expected))
+        with self.assertRaisesRegex(RuntimeError, "姆巴嗽"):
+            match_result_rows(expected, [NS(text="另一只", box=NS(y=380, h=24)) if r.text == "姆巴嘭" else r for r in rows])
+
+    def test_finn_weekly_exhausted_dialogue_skips_cleanly_without_pending(self):
+        replay = RaceReplay()
+        replay.on_panel = False
+        state = {"step": 0}
+        clicks = []
+        replay.phase = lambda: "betting" if state["step"] == 0 else None
+        replay.dialogue = lambda: state["step"] == 1
+        replay.weekly_exhausted_dialogue = lambda: state["step"] == 1
+        def click(x, y, delay=0):
+            clicks.append((x, y))
+            state["step"] += 1
+        replay.click = click
+        self.assertTrue(replay.wait_and_play(None))
+        self.assertEqual(clicks, [(860, 610), (640, 626)])
+        self.assertEqual(replay.commits, [])
 
 
 if __name__ == "__main__": unittest.main()

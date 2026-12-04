@@ -461,6 +461,19 @@ class NewDailyTests(unittest.TestCase):
         self.assertTrue(action.execute())
         action.context.override_pipeline.assert_not_called()
 
+    def test_arena_ready_button_handles_merged_ticket_digit_and_squad_icon_noise(self):
+        model = ArenaModel(limit=1, tickets=1, free=0)
+        normal_find = model.find
+        import re
+        def find_merged(pattern, roi=None):
+            if model.state == 'ready':
+                return row('-1进入', tag='enter') if re.search(pattern, '-1进入') else None
+            return normal_find(pattern, roi)
+        model.find = find_merged
+        self.assertTrue(model.execute())
+        self.assertEqual(model.results, 1)
+        self.assertFalse(squad_free_status('-1开始匹配'))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

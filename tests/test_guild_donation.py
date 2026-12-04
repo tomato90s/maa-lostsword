@@ -76,6 +76,9 @@ class GuildDonationTests(unittest.TestCase):
         self.assertFalse(action.run(context, args('token')))
         self.assertEqual(context.clicks, [])
 
+    def test_guild_donation_parent_can_dismiss_delayed_reward_popup(self):
+        self.assertIn('[JumpBack]Global_ItemObtained', PIPELINE['公会-捐献']['next'])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

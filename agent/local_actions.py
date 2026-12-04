@@ -378,6 +378,25 @@ class GuildDonation(DailySweep):
                     if current[1] != before[1] or not 1 <= current[0] - before[0] <= allowed:
                         raise RuntimeError(f"捐献次数变化异常：{before} -> {current}")
                     print(f"[公会捐献] {scope} 已确认 {before[0]}/{before[1]} -> {current[0]}/{current[1]}", flush=True)
+                    if not reward_dismissed:
+                        # The counter can increment slightly before the reward popup fades in.
+                        settle_until = min(until, time.monotonic() + 2.4)
+                        while time.monotonic() < settle_until:
+                            self.pause(.4)
+                            self.capture()
+                            if self.find(r"已获得道具|领取成功", [350, 80, 650, 320]):
+                                self.pause(1)
+                                self.capture()
+                                if self.find(r"已获得道具|领取成功", [350, 80, 650, 320]):
+                                    self.click(640, 550)
+                                    reward_dismissed = True
+                                while time.monotonic() < until:
+                                    self.pause(.4)
+                                    self.capture()
+                                    if (not self.find(r"已获得道具|领取成功", [350, 80, 650, 320])
+                                            and self.quota(scope) is not None):
+                                        break
+                                break
                     return True
                 self.pause(.4)
             if current != before:

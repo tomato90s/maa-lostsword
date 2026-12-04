@@ -157,6 +157,33 @@ class GuildReceiptTests(unittest.TestCase):
         self.assertTrue(action.invoke())
         self.assertEqual(action.clicks, 0)
 
+    def test_delayed_reward_popup_after_counter_increment_is_dismissed(self):
+        class DelayedRewardDonation(SimulatedDonation):
+            dismissals = 0
+            reward_at = None
+
+            def capture(self):
+                if self.reward_at is not None and self.clock >= self.reward_at:
+                    self.reward = True
+                    self.reward_at = None
+
+            def click_text(self, row):
+                self.clicks += 1
+                self.used += 1
+                self.reward = False
+                self.reward_at = self.clock + 1.2
+                self.clock += .6
+
+            def click(self, x, y):
+                assert (x, y) == (640, 550)
+                self.dismissals += 1
+                self.reward = False
+                self.clock += .6
+
+        action = DelayedRewardDonation(used=0, total=3, limit=3)
+        self.assertTrue(action.invoke())
+        self.assertEqual((action.used, action.clicks, action.dismissals, action.reward), (1, 1, 1, False))
+
 
 if __name__ == '__main__':
     unittest.main()

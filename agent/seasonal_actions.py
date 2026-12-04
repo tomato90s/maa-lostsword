@@ -378,7 +378,8 @@ class RaidSweep(SeasonalScreen):
             return int(match[1])
         # After the third free sweep the counter is replaced by the ticket
         # balance and a plain Sweep caption. This is a paid button, never hit.
-        if re.fullmatch(r"\d+扫荡", text):
+        # OCR can also read the ticket icon as a single prefix char (e.g. "-366扫荡", "南368扫荡").
+        if re.fullmatch(r"[^\d/／]?[\d,，]+扫荡", text):
             return 0
         return None
 
@@ -444,7 +445,7 @@ class RaidSweep(SeasonalScreen):
                 raise RuntimeError("免费扫荡出现门票确认框，停止且不确认扣票")
             if self.find(r"队伍编排", (65, 635, 160, 55)):
                 last_tickets, last_free = self.ticket_balance(), self.free_remaining()
-                if last_tickets != before:
+                if (last_tickets < before) if recovering else (last_tickets != before):
                     raise RuntimeError("免费扫荡后门票变化，停止后续操作")
                 if last_free is None and self.restore_sweep_view():
                     stable = 0

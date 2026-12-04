@@ -571,6 +571,7 @@
             }
         },
         "next": [
+            "[JumpBack]Global_ItemObtained",
             "LocalGuild_DonationLimit",
             "[JumpBack]公会-捐献-金币",
             "[JumpBack]公会-捐献-信物",

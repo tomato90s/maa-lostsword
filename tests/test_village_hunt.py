@@ -292,4 +292,19 @@ class VillageTests(unittest.TestCase):
         self.assertEqual(records[-1]['gain'],30)
         self.assertEqual(records[-1]['redemption'],'one-candy')
 
+    def test_player_locator_tolerates_overlapping_npc_cjk_name(self):
+        action = VillageHunt()
+        action.username = "Ronot256"
+        action.ocr = lambda *args: [
+            NS(text="奈莎", box=NS(x=590, y=340, w=40, h=20)),
+            NS(text="Lv.50", box=NS(x=400, y=200, w=50, h=20)),
+            NS(text="奈莎ot256", box=NS(x=580, y=345, w=80, h=22)),
+        ]
+        self.assertEqual(action.player(), (620.0, 600))
+        action.ocr = lambda *args: [
+            NS(text="奈莎", box=NS(x=590, y=340, w=40, h=20)),
+            NS(text="Lv.50", box=NS(x=400, y=200, w=50, h=20)),
+        ]
+        self.assertIsNone(action.player())
+
 if __name__ == "__main__":unittest.main()

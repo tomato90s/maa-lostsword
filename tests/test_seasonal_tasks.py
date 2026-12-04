@@ -338,6 +338,34 @@ class SeasonalTests(unittest.TestCase):
             self.run_craft(model)
         self.assertEqual(model.commits, 1)
 
+    def test_raid_paid_button_with_icon_punctuation_noise_is_zero_free(self):
+        screen = RaidSweep()
+        for rows in (
+            [NS(text="-366", box=NS(x=899)), NS(text="扫荡", box=NS(x=971))],
+            [NS(text="南368", box=NS(x=899)), NS(text="扫荡", box=NS(x=971))],
+            [NS(text="366", box=NS(x=899)), NS(text="扫荡", box=NS(x=971))],
+            [NS(text="1,234扫荡", box=NS(x=899))],
+        ):
+            screen.ocr = lambda *args, _rows=rows, **kwargs: _rows
+            self.assertEqual(screen.free_remaining(), 0)
+            self.assertIsNone(screen.sweep_button())
+        for rows in ([NS(text="扫荡", box=NS(x=971))], [NS(text="练习战斗", box=NS(x=510))]):
+            screen.ocr = lambda *args, _rows=rows, **kwargs: _rows
+            self.assertIsNone(screen.free_remaining())
+
+    def test_raid_recovery_allows_tickets_gained_later_but_rejects_spent_tickets(self):
+        pending = {"status": "reward_observed", "before_tickets": 366, "before_free": 1}
+        model = RaidReplay(previous=pending, free=0, limit=3)
+        model.tickets = 368
+        self.assertTrue(self.run_craft(model))
+        self.assertEqual((model.commits, model.records[-1]["status"], model.records[-1]["after_tickets"]),
+                         (0, "counter_confirmed", 368))
+        spent = RaidReplay(previous=pending, free=0, limit=3)
+        spent.tickets = 365
+        with self.assertRaisesRegex(RuntimeError, "门票变化"):
+            self.run_craft(spent)
+        self.assertEqual(spent.commits, 0)
+
     def test_roulette_free_once_keeps_all_existing_tickets(self):
         for paid in (False, True):
             model = RouletteReplay(paid=paid)

@@ -822,7 +822,7 @@ class ArenaDaily(ScreenAction):
                         return True
                     else:
                         self.pause(.5)
-            elif (ready := self.find(r"^进入$", (1030, 620, 220, 85))):
+            elif (ready := self.find(r"^(?:[-—–_·•.~|]?\d+\s*)?进入$", (1030, 620, 220, 85))):
                 state = "ready"
                 if started >= limit:
                     self.log(f"达到本轮最多{limit}次，正常结束")
@@ -979,7 +979,7 @@ def squad_free_status(text):
     compact = re.sub(r"[\s.。·]", "", text).replace("／", "/")
     if re.search(r"1/1", compact):
         return True
-    if re.search(r"0/1", compact) or re.fullmatch(r"\d+开始匹配|开始匹配\d+", compact):
+    if re.search(r"0/1", compact) or re.fullmatch(r"[-—–_·•.~|]?\d+开始匹配|开始匹配\d+", compact):
         return False
     return None
 
