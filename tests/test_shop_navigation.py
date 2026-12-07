@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import Mock
 
 from maa.define import Rect
-from agent.shop_actions import ShopBatch
+from agent.shop_actions import ShopBatch, ShopCategoryScroll
 
 
 class ShopNavigationTests(unittest.TestCase):
@@ -64,6 +64,47 @@ class ShopNavigationTests(unittest.TestCase):
         action.selected_category = lambda: "消耗品"
         action.template = Mock(return_value=True)
         self.assertFalse(action.category_ready())
+
+    def test_hidden_reindeer_tab_uses_fresh_coordinates_after_sidebar_scroll(self):
+        action = ShopBatch()
+        action.category, action.param = "驯鹿币", {"category": "驯鹿币"}
+        action.capture = Mock()
+        action.pause = Mock()
+        action.log = Mock()
+        action.exchange_page = lambda: True
+        action.selected_category = lambda: "驯鹿币" if action.click_row.called else "消耗品"
+        action.category_ready = lambda: action.selected_category() == "驯鹿币"
+        scrolls = []
+        action.swipe = lambda *args: scrolls.append(args)
+        tab = NS(text="驯鹿币", box=Rect(147, 478, 62, 26))
+        action.find = lambda *args: tab if (171, 580, 171, 260) in scrolls else None
+        action.click_row = Mock()
+        action.select_category()
+        action.click_row.assert_called_once_with(tab, .8)
+        self.assertEqual(scrolls, [(171, 220, 171, 580), (171, 580, 171, 260)])
+
+    def test_sidebar_search_does_not_scroll_an_unknown_page(self):
+        action = ShopBatch()
+        action.capture = Mock()
+        action.exchange_page = lambda: False
+        action.swipe = Mock()
+        with self.assertRaisesRegex(RuntimeError, "不滚动分类"):
+            action.find_category_tab("^驯鹿币$")
+        action.swipe.assert_not_called()
+
+    def test_pending_hidden_category_is_found_before_optional_tabs_are_skipped(self):
+        for found in (True, False):
+            action = ShopCategoryScroll()
+            action.context = NS(get_node_data=lambda name: {"enabled": name == "商品-交易所-驯鹿币"},
+                                override_pipeline=Mock(return_value=True))
+            action.argv = NS(node_name="Local_ShopScrollCategories")
+            action.find_category_tab = Mock(return_value=NS() if found else None)
+            self.assertTrue(action.execute())
+            action.find_category_tab.assert_called_once_with("^(?:驯鹿币)$")
+            if found:
+                action.context.override_pipeline.assert_not_called()
+            else:
+                action.context.override_pipeline.assert_called_once_with({"Local_ShopScrollCategories": {"enabled": False}})
 
 
 if __name__ == "__main__": unittest.main()

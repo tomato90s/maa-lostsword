@@ -4,6 +4,7 @@ import os
 import re
 import time
 from datetime import datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 from uuid import uuid4
 
@@ -15,6 +16,7 @@ from agent.village_actions import VillageHunt
 ROW_Y = (238, 318, 398, 478, 556)
 RANK_REWARDS = (500, 400, 350, 300, 250)
 RACE_REWARDS = {"slime": RANK_REWARDS, "golden": (1000, 450, 300, 200, 100)}
+MAX_TICKETS = 999
 MIN_BET_SECONDS = 20
 
 
@@ -24,8 +26,8 @@ def race_seconds(text):
 
 
 def balanced_allocation(tickets):
-    if type(tickets) is not int or not 1 <= tickets <= 7:
-        raise RuntimeError("史莱姆应援券须为1至7张")
+    if type(tickets) is not int or not 1 <= tickets <= MAX_TICKETS:
+        raise RuntimeError("史莱姆应援券数量无效")
     each, extra = divmod(tickets, 5)
     return tuple(each + (index >= 5-extra) for index in range(5))
 
@@ -42,7 +44,7 @@ def pending_race(records, username, week):
 
 
 def expected_reward(tickets, rank, rewards=RANK_REWARDS):
-    if type(tickets) is not int or not 1 <= tickets <= 7 or type(rank) is not int or not 1 <= rank <= 5:
+    if type(tickets) is not int or not 1 <= tickets <= MAX_TICKETS or type(rank) is not int or not 1 <= rank <= 5:
         raise RuntimeError("史莱姆票数或名次无效")
     return tickets*rewards[rank-1]
 
@@ -61,7 +63,7 @@ def receipt_rewards(record):
 def settled_result(text, pending):
     clean = re.sub(r"\s", "", text)
     rank = re.search(r"排名([1-5])", clean)
-    tickets = re.search(r"[xX×]([1-7])(?:\D|$)", clean)
+    tickets = re.search(r"[xX×](\d+)(?:\D|$)", clean)
     reward = re.search(r"已领奖励([\d,，]+)(?:\D|$)", clean)
     if not (rank and tickets and reward and pending["name"] in clean):
         raise RuntimeError("结算选手、票数、名次或已领奖励无法核对")
@@ -102,6 +104,47 @@ def week_spent(records, username, week):
                 raise RuntimeError("已有史莱姆结算记录无法核对")
             receipts[row["attempt"]] = row["tickets"]
     return sum(receipts.values())
+
+
+def match_result_rows(expected_names, rows):
+    """Match expected runner names to result-panel OCR rows with safe 1-char typo tolerance."""
+    candidates = [
+        row for row in rows
+        if (text := row.text.strip())
+        and not re.fullmatch(r"\d+|[xX×]\d+|选手|排名|已领奖励", text)
+    ]
+    matched = {}
+    remaining_rows = list(candidates)
+    unmatched_names = []
+    for name in expected_names:
+        exact = [row for row in remaining_rows if row.text.strip() == name]
+        if len(exact) == 1:
+            matched[name] = exact[0]
+            remaining_rows.remove(exact[0])
+        elif len(exact) > 1:
+            raise RuntimeError("未完整读到史莱姆结算选手：" + name)
+        else:
+            unmatched_names.append(name)
+    if not unmatched_names:
+        return matched
+    proposals = {}
+    for name in unmatched_names:
+        scored = sorted(
+            ((SequenceMatcher(None, name, row.text.strip()).ratio(), idx, row)
+             for idx, row in enumerate(remaining_rows)),
+            key=lambda item: item[0],
+            reverse=True,
+        )
+        if not scored or scored[0][0] < 0.6:
+            raise RuntimeError("未完整读到史莱姆结算选手：" + name)
+        if len(scored) > 1 and scored[1][0] >= scored[0][0] - 1e-9:
+            raise RuntimeError("未完整读到史莱姆结算选手：" + name)
+        proposals[name] = scored[0][1]
+    if len(set(proposals.values())) != len(proposals):
+        raise RuntimeError("未完整读到史莱姆结算选手：" + unmatched_names[0])
+    for name, idx in proposals.items():
+        matched[name] = remaining_rows[idx]
+    return matched
 
 
 class SlimeRace(VillageHunt):
@@ -156,6 +199,11 @@ class SlimeRace(VillageHunt):
     def dialogue(self):
         return bool(self.find(r"^芬恩$", (25, 515, 180, 65)))
 
+    def weekly_exhausted_dialogue(self):
+        return self.dialogue() and bool(
+            self.find(r"这周的额度已经用光|本周.*额度.*用光|下周再来", (25, 585, 860, 105))
+        )
+
     def other_dialogue(self):
         if not self.find(r"Log", (25,10,150,60)):
             return None
@@ -205,7 +253,7 @@ class SlimeRace(VillageHunt):
     def home(self):
         for _ in range(10):
             self.capture()
-            if self.other_dialogue():
+            if self.dialogue() or self.other_dialogue():
                 self.click(640,626,1)
             elif self.selection():
                 self.click(1177, 58, .5)
@@ -269,27 +317,36 @@ class SlimeRace(VillageHunt):
         for _ in range(8):
             self.capture()
             if self.selection() or self.result():
-                return
+                return "open"
             if self.dialogue():
+                if self.weekly_exhausted_dialogue():
+                    self.click(640, 626, .8)
+                    return "exhausted"
                 self.click(640, 626, 1.1)
             elif self.phase() == "betting":
                 self.click(860, 610, .8)
             else:
-                return
+                return None
         raise RuntimeError("与芬恩对话后未确认应援选手面板")
 
     def tickets(self):
         if not self.selection() or not any(self.match(image, (1000, 35, 65, 55)) for image in
                 ("local_slime_ticket.png", "local_slime_golden_ticket.png")):
             raise RuntimeError("未确认史莱姆应援券，不投注")
-        value = self.number((1080, 45, 48, 30))
-        if not 0 <= value <= 7:
-            raise RuntimeError("史莱姆应援券数量超出每周7张范围")
+        value = self.number((1068, 45, 64, 30))
+        if not 0 <= value <= MAX_TICKETS:
+            raise RuntimeError("史莱姆应援券数量超出可核对范围")
+        return value
+
+    def row_allocation(self, index):
+        value = self.number((555, ROW_Y[index]-22, 100, 44))
+        if not 0 <= value <= MAX_TICKETS:
+            raise RuntimeError("选手票数无法确认，不投注")
         return value
 
     def allocations(self):
-        values = tuple(self.number((555, y-22, 100, 44)) for y in ROW_Y)
-        if any(value < 0 or value > 7 for value in values) or sum(values) > 7:
+        values = tuple(self.row_allocation(index) for index in range(len(ROW_Y)))
+        if any(value < 0 or value > MAX_TICKETS for value in values) or sum(values) > MAX_TICKETS:
             raise RuntimeError("选手票数无法确认，不投注")
         return values
 
@@ -329,6 +386,7 @@ class SlimeRace(VillageHunt):
             raise RuntimeError("已有选手票数，保留当前选择，不覆盖或重复投注")
         wanted = balanced_allocation(before)
         progress = [0]*5
+        single_row_check = type(self).allocations is SlimeRace.allocations
         for index, count in enumerate(wanted):
             for _ in range(count):
                 seconds = self.betting_seconds()
@@ -337,9 +395,21 @@ class SlimeRace(VillageHunt):
                         self.click(1177, 58, .5)
                     self.log("分配期间投注已截止，未提交；等待下一轮")
                     return None
-                self.click(735, ROW_Y[index], .25)
+                before_step = progress[index] if single_row_check else tuple(progress)
                 progress[index] += 1
-                if self.allocations() != tuple(progress):
+                expected = progress[index] if single_row_check else tuple(progress)
+                self.click(735, ROW_Y[index], .3)
+                actual = self.row_allocation(index) if single_row_check else self.allocations()
+                if actual == before_step:
+                    self.pause(.3)
+                    self.capture()
+                    actual = self.row_allocation(index) if single_row_check else self.allocations()
+                if actual == before_step:
+                    # A dropped '+' tap before submission changes nothing;
+                    # retry once and still require an exact +1 counter match.
+                    self.click(735, ROW_Y[index], .35)
+                    actual = self.row_allocation(index) if single_row_check else self.allocations()
+                if actual != expected:
                     raise RuntimeError("史莱姆逐项加票结果不一致，不提交应援")
         chosen = self.allocations()
         if chosen != wanted or self.tickets() not in (before, 0):
@@ -380,19 +450,19 @@ class SlimeRace(VillageHunt):
     def result_allocations(self, pending):
         if not self.find(r"^已领奖励$", (1030, 165, 165, 55)):
             raise RuntimeError("史莱姆结果页尚未确认奖励已经领取")
+        expected_names = [name for name, count in zip(pending["names"], pending["allocation"]) if count]
+        matched = match_result_rows(expected_names, self.ocr(r".+", (705, 210, 330, 400)))
         results = []
         for name, count in zip(pending["names"], pending["allocation"]):
             if not count:
                 continue
-            rows = self.ocr("^"+re.escape(name)+"$", (705, 210, 330, 400))
-            if len(rows) != 1:
-                raise RuntimeError("未完整读到史莱姆结算选手："+name)
-            y = rows[0].box.y + rows[0].box.h//2
+            row = matched[name]
+            y = row.box.y + row.box.h//2
             # Crop digits separately: the top-three rank crests, the ticket's
             # multiplication sign and the coin border otherwise become OCR text.
             rank = self.number((549, y-3, 28, 31))
-            tickets = self.number((742, y+13, 26, 24))
-            coins = self.number((1098, y+31, 35, 17))
+            tickets = self.number((742, y+13, 46, 24))
+            coins = self.number((1078, y+30, 58, 19))
             coin_image = ("local_slime_golden_result_coin.png" if pending.get("currency") == "golden"
                           else "local_slime_result_coin.png")
             if not self.match(coin_image, (1050, y-28, 100, 90), .85):
@@ -469,13 +539,21 @@ class SlimeRace(VillageHunt):
                     pending = self.submit(count)
                     submitted, next_window = bool(pending), not pending
             elif self.dialogue():
+                if not pending and self.weekly_exhausted_dialogue():
+                    self.log("芬恩提示本周应援额度已用光，正常跳过")
+                    self.click(640, 626, .8)
+                    return True
                 self.click(640, 626, 1)
             else:
                 phase = self.phase()
                 if phase in ("racing", "result"):
                     next_window = False
                 elif phase == "betting" and not submitted and not next_window:
-                    self.open_selection()
+                    if self.open_selection() == "exhausted":
+                        if not pending:
+                            self.log("芬恩提示本周应援额度已用光，正常跳过")
+                            return True
+                        raise RuntimeError("上次应援结果尚未确认，停止新增投注")
                     continue
             if time.monotonic()-last_log > 60:
                 self.log("等待史莱姆比赛阶段切换" + ("；本次已提交，不再下注" if submitted else ""))
@@ -527,8 +605,9 @@ class SlimeRace(VillageHunt):
             if receipt:
                 self.home()
                 return True
-        if not pending and week_spent(records, self.username, game_week()) >= 7:
-            self.log("本周7张应援券已经结算，正常跳过")
+        spent = week_spent(records, self.username, game_week())
+        if not pending and spent >= 7:
+            self.log(f"本周应援券（已结算{spent}张）已经完成，正常跳过")
             if in_arena:
                 self.home()
             return True

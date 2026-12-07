@@ -360,6 +360,34 @@ class RecoveryTests(unittest.TestCase):
             self.run_replay(model)
         self.assertEqual(model.events, model.names[:1])
 
+    def test_favor_waits_for_detail_close_without_double_tapping_close_button(self):
+        model = FavorReplay(['success', 'success'], limit=1)
+        close_clicks = []
+        close_ready_at = [None]
+        original_capture = model.capture
+        original_click = model.click
+
+        def capture():
+            original_capture()
+            if close_ready_at[0] is not None and model.clock >= close_ready_at[0]:
+                model.state = 'list'
+                close_ready_at[0] = None
+
+        def click(x, y, delay=.5):
+            if model.state == 'detail' and (x, y) == (1235, 37):
+                close_clicks.append((x, y))
+                # Simulate fast mode capturing while detail sheet is still closing
+                close_ready_at[0] = model.clock + 0.6
+                model.pause(0.2)
+                return
+            original_click(x, y, delay)
+
+        model.capture = capture
+        model.click = click
+        self.assertTrue(self.run_replay(model))
+        self.assertEqual(len(close_clicks), 1)
+        self.assertEqual(model.state, 'list')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

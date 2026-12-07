@@ -79,23 +79,48 @@ class MaidCafe(VillageHunt):
         self.enter()
         if not self.room():
             self.leave_spawn()
-        for _ in range(32):
+        direction = 1
+        last_player = None
+        last_view = None
+        still_frames = 0
+        for _ in range(48):
             self.capture()
             if self.room():
                 break
             if not self.village():
                 self.pause(.5)
                 continue
-            door = self.match("local_maid_cafe_door.png", (0, 70, 1280, 390), .82)
+            door = self.match("local_maid_cafe_door.png", (0, 70, 1280, 390), .76)
             player = self.player()
-            if door and player:
+            if player:
+                last_player = player
+            if door:
+                still_frames = 0
+                last_view = None
                 x, y, w, h = door
-                dx, dy = x+70-player[0], y+380-player[1]
+                anchor = player or last_player or (640, 540)
+                dx = x+70-anchor[0]
+                # Short names can briefly disappear over the bright doorway trim
+                # right before entry; step straight into the visible door instead
+                # of backing down and walking past it.
+                dy = (y+380-anchor[1]) if player else -120
                 self.walk(dx, dy, min(260, max(80, int(max(abs(dx), abs(dy))*1.15))))
             else:
+                image = getattr(self, "image", None)
+                if image is not None:
+                    view = image[200:400:8, 300:1000:8].copy()
+                    if last_view is not None:
+                        diff = abs(view.astype("int16") - last_view.astype("int16"))
+                        stalled = float(diff.mean()) < 2 and float((diff < 5).mean()) > .95
+                        still_frames = still_frames + 1 if stalled else 0
+                        if still_frames >= 2:
+                            direction = -direction
+                            still_frames = 0
+                            self.log("寻店时人物与背景连续未移动，换向继续寻找女仆店")
+                    last_view = view
                 # Search the street below the INN return circle.
                 self.leave_spawn()
-                self.move(1, 0, 400)
+                self.move(direction, 0, 400)
         else:
             raise RuntimeError("没有找到女仆店入口")
 

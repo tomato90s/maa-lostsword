@@ -227,11 +227,14 @@ class SquadModel(SquadDaily):
         super().__init__()
         self.param = {'limit': 1}
         self.free, self.state = free, 'start'
+        self.tickets = 4
         self.events = []
 
     def capture(self): pass
     def pause(self, *args): pass
     def log(self, *args): pass
+    def node(self, name): return None
+    def ticket_balance(self): return self.tickets
 
     def ocr(self, *args, **kwargs):
         return [row('开始匹配 1/1' if self.free else '0 开始匹配')]
@@ -239,7 +242,7 @@ class SquadModel(SquadDaily):
     def find(self, pattern, roi=None):
         import re
         visible = {'start': ['开始匹配'], 'confirm': ['是否前往小队副本房间?', '确认'],
-                   'result': ['CLEAR', '返回'], 'returned': []}[self.state]
+                   'result': ['CLEAR', '返回'], 'returned': ['开始匹配']}[self.state]
         return next((row(t, tag=t) for t in visible if re.search(pattern, t)), None)
 
     def click(self, x, y, delay=.5):
@@ -249,6 +252,8 @@ class SquadModel(SquadDaily):
     def click_row(self, item, delay=.5):
         self.events.append(item.tag)
         self.state = 'returned' if item.tag == '返回' else 'result'
+        if item.tag == '返回':
+            self.free = False
 
 
 class NewDailyTests(unittest.TestCase):
@@ -259,7 +264,8 @@ class NewDailyTests(unittest.TestCase):
             action = StonehengeGate()
             action.context, action.argv = context, NS(node_name='Local_DungeonAfter')
             action.capture, action.log = lambda: None, lambda *args: None
-            action.find = lambda pattern, roi=None: row('巨石阵')
+            import re
+            action.find = lambda pattern, roi=None: row('巨石阵') if re.search(pattern, '巨石阵') else None
             self.assertTrue(action.execute())
             context.override_next.assert_called_once_with('Local_DungeonAfter', expected)
 
@@ -454,6 +460,46 @@ class NewDailyTests(unittest.TestCase):
         action.log = lambda *args: None
         self.assertTrue(action.execute())
         action.context.override_pipeline.assert_not_called()
+
+    def test_arena_ready_button_handles_merged_ticket_digit_and_squad_icon_noise(self):
+        model = ArenaModel(limit=1, tickets=1, free=0)
+        normal_find = model.find
+        import re
+        def find_merged(pattern, roi=None):
+            if model.state == 'ready':
+                return row('-1进入', tag='enter') if re.search(pattern, '-1进入') else None
+            return normal_find(pattern, roi)
+        model.find = find_merged
+        self.assertTrue(model.execute())
+        self.assertEqual(model.results, 1)
+        self.assertFalse(squad_free_status('-1开始匹配'))
+
+    def test_arena_fading_ticket_shortage_dialog_after_free_confirm_does_not_exit_early(self):
+        model = ArenaModel(limit=1, tickets=0, free=1)
+        normal_find, normal_click = model.find, model.click_row
+        fading = [0]
+        import re
+        def click_row(item, delay=.5):
+            if item.tag == 'confirm':
+                model.events.append('confirm')
+                model.free -= 1
+                fading[0] = 2
+                model.state = 'battle'
+            else:
+                normal_click(item, delay)
+        def capture():
+            if fading[0] > 0:
+                fading[0] -= 1
+        def find(pattern, roi=None):
+            if fading[0] > 0:
+                if '门票不足' in pattern:
+                    return row('竞技场门票不足。')
+                return None
+            return normal_find(pattern, roi)
+        model.capture, model.click_row, model.find = capture, click_row, find
+        self.assertTrue(model.execute())
+        self.assertEqual(model.results, 1)
+        self.assertEqual(model.events.count('confirm'), 1)
 
 
 if __name__ == '__main__':

@@ -96,6 +96,17 @@
             }
         }
     },
+    "Local_SpeedPolicy": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "LocalSetSpeedPolicy",
+                "custom_action_param": {
+                    "fast": false
+                }
+            }
+        }
+    },
     "startup": {
         "action": {
             "type": "Custom",

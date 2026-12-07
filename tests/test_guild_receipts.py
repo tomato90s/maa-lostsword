@@ -54,7 +54,7 @@ class SimulatedDonation(GuildDonation):
         self.clock += .6
 
     def click(self, x, y):
-        assert (x, y) == (640, 680)
+        assert (x, y) == (640, 550)
         self.reward = False
         self.clock += .6
 
@@ -93,6 +93,54 @@ class GuildReceiptTests(unittest.TestCase):
         self.assertFalse(action.invoke())
         self.assertEqual(action.clicks, 1)
 
+    def test_notification_after_a_confirmed_donation_waits_without_double_donating(self):
+        class NotificationDonation(SimulatedDonation):
+            obscured_until = 0
+            def quota(self, scope):
+                return None if self.clock < self.obscured_until else super().quota(scope)
+            def click_text(self, row):
+                super().click_text(row)
+                self.obscured_until = self.clock + 10
+        action = NotificationDonation(used=1, limit=2)
+        self.assertTrue(action.invoke())
+        self.assertEqual((action.used, action.clicks), (2, 1))
+        self.assertTrue(action.invoke())
+        self.assertEqual((action.used, action.clicks), (3, 2))
+        self.assertTrue(action.invoke())
+        self.assertTrue(action.disabled)
+        self.assertEqual(action.clicks, 2)
+
+    def test_notification_before_donation_waits_for_page_and_count(self):
+        class NotificationDonation(SimulatedDonation):
+            def quota(self, scope):
+                return None if self.clock < 9 else super().quota(scope)
+        action = NotificationDonation()
+        self.assertTrue(action.invoke())
+        self.assertGreaterEqual(action.clock, 9)
+        self.assertEqual(action.clicks, 1)
+
+    def test_persistently_obscured_page_never_receives_a_donation(self):
+        action = SimulatedDonation()
+        action.unknown = True
+        self.assertFalse(action.invoke())
+        self.assertEqual(action.clicks, 0)
+
+    def test_reward_fade_out_does_not_repeat_dismissal_or_donation(self):
+        class FadingDonation(SimulatedDonation):
+            dismissals = 0
+            fades_at = None
+            def capture(self):
+                if self.fades_at is not None and self.clock >= self.fades_at:
+                    self.reward = False
+            def click(self, x, y):
+                self.assert_safe_point = (x, y)
+                self.dismissals += 1
+                self.fades_at = self.clock + 3
+        action = FadingDonation()
+        self.assertTrue(action.invoke())
+        self.assertEqual((action.clicks, action.dismissals), (1, 1))
+        self.assertEqual(action.assert_safe_point, (640, 550))
+
     def test_two_ignored_clicks_fail_without_a_third(self):
         action = SimulatedDonation(outcomes=['lost', 'lost'])
         self.assertFalse(action.invoke())
@@ -108,6 +156,33 @@ class GuildReceiptTests(unittest.TestCase):
         action = SimulatedDonation(limit=0)
         self.assertTrue(action.invoke())
         self.assertEqual(action.clicks, 0)
+
+    def test_delayed_reward_popup_after_counter_increment_is_dismissed(self):
+        class DelayedRewardDonation(SimulatedDonation):
+            dismissals = 0
+            reward_at = None
+
+            def capture(self):
+                if self.reward_at is not None and self.clock >= self.reward_at:
+                    self.reward = True
+                    self.reward_at = None
+
+            def click_text(self, row):
+                self.clicks += 1
+                self.used += 1
+                self.reward = False
+                self.reward_at = self.clock + 1.2
+                self.clock += .6
+
+            def click(self, x, y):
+                assert (x, y) == (640, 550)
+                self.dismissals += 1
+                self.reward = False
+                self.clock += .6
+
+        action = DelayedRewardDonation(used=0, total=3, limit=3)
+        self.assertTrue(action.invoke())
+        self.assertEqual((action.used, action.clicks, action.dismissals, action.reward), (1, 1, 1, False))
 
 
 if __name__ == '__main__':

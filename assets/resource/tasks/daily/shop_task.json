@@ -8,18 +8,93 @@
             ],
             "label": "🛒商店",
             "default_check": true,
-            "description": "领取每日及每周免费钻石礼包；只点击明确显示免费的商品。交易所各分类独立开启，按预设商品分别完成批量购买。",
+            "description": "领取每日及每周免费钻石礼包；交易所各分类独立开启，默认直接按你在游戏内保存的批量购买勾选执行（不改动勾选），也可切换预设白名单或开启允许消耗钻石。",
             "option": [
+                "Local_ShopMode",
+                "Local_ShopAllowDiamond",
                 "Local_ShopConsumables",
                 "Local_ShopRaid",
                 "Local_ShopGuild",
                 "Local_ShopArena",
                 "Local_ShopSummer",
-                "Local_ShopPumpkin"
+                "Local_ShopPumpkin",
+                "Local_ShopReindeer"
             ]
         }
     ],
     "option": {
+        "Local_ShopMode": {
+            "type": "select",
+            "label": "批量商品选择方式",
+            "description": "按游戏设定（默认）：直接按游戏内已保存的勾选购买，不增删勾选；预设白名单：强制按脚本内置零钻清单勾选。",
+            "default_case": "按游戏设定",
+            "cases": [
+                {
+                    "name": "按游戏设定",
+                    "pipeline_override": {
+                        "Local_ShopModePolicy": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "mode": "game"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "预设白名单",
+                    "pipeline_override": {
+                        "Local_ShopModePolicy": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "mode": "preset"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        "Local_ShopAllowDiamond": {
+            "type": "select",
+            "label": "允许消耗钻石",
+            "description": "关闭（默认）时若游戏批量清单勾选了钻石商品会停止购买以防误花；开启后按游戏勾选一并购买并核对钻石扣款。",
+            "default_case": "关闭",
+            "cases": [
+                {
+                    "name": "关闭",
+                    "pipeline_override": {
+                        "Local_ShopDiamondPolicy": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "allow_diamond": false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "开启",
+                    "pipeline_override": {
+                        "Local_ShopDiamondPolicy": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "allow_diamond": true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        },
         "Local_ShopConsumables": {
             "type": "select",
             "label": "消耗品批量购买",
@@ -103,11 +178,21 @@
         "Local_ShopPumpkin": {
             "type": "select",
             "label": "南瓜币商店日常批量购买",
-            "description": "只购买批量窗口中的南瓜票券、轮盘券和突袭票；不兑换活动商店的一次性商品。",
+            "description": "处理交易所中的南瓜币分类（默认按游戏内批量勾选购买；预设白名单模式下仅购南瓜票券、轮盘券与突袭票）。",
             "default_case": "关闭",
             "cases": [
                 {"name": "开启", "pipeline_override": {"商店-交易所": {"enabled": true}, "商品-交易所-南瓜币": {"enabled": true}}},
                 {"name": "关闭", "pipeline_override": {"商品-交易所-南瓜币": {"enabled": false}}}
+            ]
+        },
+        "Local_ShopReindeer": {
+            "type": "select",
+            "label": "驯鹿币商店日常批量购买",
+            "description": "处理交易所中的驯鹿币分类（默认按游戏内批量勾选购买；预设白名单模式下仅购驯鹿票券、轮盘券与突袭票）。",
+            "default_case": "关闭",
+            "cases": [
+                {"name": "开启", "pipeline_override": {"商店-交易所": {"enabled": true}, "商品-交易所-驯鹿币": {"enabled": true}}},
+                {"name": "关闭", "pipeline_override": {"商品-交易所-驯鹿币": {"enabled": false}}}
             ]
         },
         "Local_ShopSummer": {

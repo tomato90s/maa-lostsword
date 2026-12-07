@@ -139,6 +139,21 @@ class MazeDaily(SeasonalScreen):
         if self.find(r"三个不同颜色的按键", (30,595,1170,55)):
             buttons = [self.find(r"^按下" + color + r"色按键[。.!！]?$", (400,190,500,285))
                        for color in ("红", "蓝", "黄")]
+            if not any(buttons) and self.dialogue_continue() and not self.story_options():
+                self.log("发现三色按键介绍，先推进对话，等待红蓝黄按键选项")
+                self.click(640, 625, 1.2)
+                return
+            if not all(buttons) and getattr(self, "context", None) is not None:
+                # A center loading spinner can briefly cover the middle button.
+                for _ in range(6):
+                    self.pause(.5)
+                    self.capture()
+                    if not self.find(r"三个不同颜色的按键", (30,595,1170,55)):
+                        return
+                    buttons = [self.find(r"^按下" + color + r"色按键[。.!！]?$", (400,190,500,285))
+                               for color in ("红", "蓝", "黄")]
+                    if all(buttons):
+                        break
             if not all(buttons):
                 raise RuntimeError("三色按键剧情选项未识别完整，保留画面")
             # The recorded labyrinth event favors blue over the red/yellow traps:
@@ -146,7 +161,14 @@ class MazeDaily(SeasonalScreen):
             blue = buttons[1]
             self.journal(status="story_selected", event="colored_buttons", choice=blue.text)
             self.log("发现三色按键，选择蓝色按键，继续迷宫")
-            self.click_row(blue,1)
+            self.click_row(blue, 1.5)
+            if getattr(self, "context", None) is not None:
+                # Wait for the server round-trip spinner to clear before re-reading options.
+                for _ in range(10):
+                    if not self.find(r"三个不同颜色的按键", (30,595,1170,55)):
+                        return
+                    self.pause(.5)
+                    self.capture()
             return
         choice = self.find(r"^魔法卡[!！]?$", (400,190,500,285))
         if not choice:

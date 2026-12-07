@@ -193,7 +193,8 @@ class VillageHunt(SeasonalScreen):
         if not entry or not self.node("HomeFlagCloseReturnMain"):
             raise RuntimeError("未确认大厅村庄入口")
         self.click_row(entry,3)
-        for _ in range(18):
+        until = time.monotonic() + 18
+        while time.monotonic() < until:
             self.capture()
             if self.village():
                 # The HUD flashes in before the arrival finishes; moving then
@@ -266,12 +267,25 @@ class VillageHunt(SeasonalScreen):
     SAFE_Y = 560
 
     def player(self):
-        # OCR occasionally drops letters from the name tag (Ronot256 -> Mot256).
-        rows = [row for row in self.ocr(r".+", (250,150,650,400))
-                if SequenceMatcher(None, row.text.strip(), self.username).ratio() >= .7]
+        # OCR occasionally drops letters from the name tag (Ronot256 -> Mot256),
+        # or merges an overlapping NPC tag (Ronot256 + 奈莎 -> 奈莎ot256).
+        ascii_user = bool(re.fullmatch(r"[A-Za-z0-9_]{4,}", self.username))
+        min_len = max(4, len(self.username) // 2)
+
+        def score(row):
+            text = row.text.strip()
+            best = SequenceMatcher(None, text, self.username).ratio()
+            if ascii_user:
+                cleaned = re.sub(r"[^A-Za-z0-9_]", "", text)
+                if len(cleaned) >= min_len:
+                    best = max(best, SequenceMatcher(None, cleaned, self.username).ratio())
+            return best
+
+        scored = [(score(row), row) for row in self.ocr(r".+", (250,150,650,400))]
+        rows = [(value, row) for value, row in scored if value >= .7]
         if not rows:
             return None
-        row = max(rows, key=lambda r: SequenceMatcher(None, r.text.strip(), self.username).ratio())
+        row = max(rows, key=lambda item: item[0])[1]
         return row.box.x+row.box.w/2, row.box.y+255
 
     def targets(self, player):

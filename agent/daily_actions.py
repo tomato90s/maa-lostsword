@@ -9,6 +9,7 @@ from maa.custom_action import CustomAction
 from maa.define import Rect
 from maa.pipeline import JOCR
 
+from agent import speed_mode
 from agent.local_actions import action_param
 
 
@@ -16,6 +17,7 @@ class ScreenAction(CustomAction):
     label = "日常"
     timeout = 120
     connection_wait_used = 0.
+    reward_roi = (350, 65, 650, 335)
 
     def run(self, context, argv):
         try:
@@ -28,6 +30,8 @@ class ScreenAction(CustomAction):
                 raise RuntimeError("任务参数必须为对象")
             self.deadline = time.monotonic() + self.timeout
             self.connection_wait_used = 0.
+            if speed_mode.is_fast():
+                speed_mode.apply_fast_pipeline(context)
             self.capture()
             return self.execute()
         except Exception as exc:
@@ -41,6 +45,7 @@ class ScreenAction(CustomAction):
             raise RuntimeError("达到等待上限，停止当前任务")
 
     def pause(self, seconds=.4):
+        seconds = speed_mode.scale_delay(seconds)
         until = time.monotonic() + seconds
         while time.monotonic() < until:
             self.check()
@@ -149,10 +154,33 @@ class ScreenAction(CustomAction):
         print(f"[{self.label}] {message}", flush=True)
 
     def close_reward(self):
-        if self.find(r"已获得道具|扫荡奖励|合成结果|制作结果|领取成功", (350, 65, 650, 335)):
-            self.click(640, 680)
-            return True
-        return False
+        pattern = r"已获得道具|扫荡奖励|合成结果|制作结果|领取成功"
+        if not self.find(pattern, self.reward_roi):
+            return False
+        # The raid's practice switch is directly behind the old (640, 680)
+        # dismissal point. Recheck the opening animation and tap above all
+        # bottom controls, then observe the fade-out without clicking again.
+        self.pause(1)
+        self.capture()
+        if self.find(pattern, self.reward_roi):
+            self.click(640, 550, 1)
+            if not self.wait_for(lambda: not self.find(pattern, self.reward_roi),
+                                 attempts=12, stable=2):
+                raise RuntimeError("奖励关闭后仍未消失，停止重复点击并保留当前画面")
+        return True
+
+    def close_retry_notice(self):
+        pattern, roi = r"^请稍后再试[。.!！]?$", (450, 300, 380, 110)
+        if not self.find(pattern, roi):
+            return False
+        # This is a notice's centered button, not a purchase confirmation.
+        confirm = self.find(r"^确认$|^确定$", (470, 435, 340, 75))
+        if not confirm:
+            raise RuntimeError("游戏提示请稍后再试，但未找到提示框的确认按钮")
+        self.click_row(confirm, .8)
+        if not self.wait_for(lambda: not self.find(pattern, roi), attempts=12, stable=2):
+            raise RuntimeError("游戏提示请稍后再试，关闭提示后仍未消失")
+        return True
 
 
 class VillageReturnLobby(ScreenAction):
@@ -188,6 +216,9 @@ class VillageReturnLobby(ScreenAction):
 class GuildClaimReward(ScreenAction):
     label = "公会领奖"
     timeout = 25
+    # November 29: a wide reward scan read the guild activity feed and took
+    # 11.5 seconds. Only the actual centered reward heading is relevant here.
+    reward_roi = (480, 260, 320, 75)
 
     def claim(self):
         for row in self.ocr(r".+", (960, 530, 300, 95)):
@@ -383,18 +414,15 @@ class TreasureQuickFree(ScreenAction):
 
 class DungeonOpenMenu(ScreenAction):
     label = "副本导航"
-    timeout = 15
+    timeout = 45
 
     def execute(self):
-        until = time.monotonic() + 12
+        until = time.monotonic() + 35
         clicks = 0
         home_since = None
         retry_after = 0
         while time.monotonic() < until:
             self.capture()
-            if self.find(r"载入|加载|连接中|更新中|重试|网络|维护|断开连接|是否|确认|确定|取消",
-                         (240, 160, 800, 440)) or self.node("Global_ItemObtained"):
-                raise RuntimeError("检测到加载、网络提示或弹窗，停止打开菜单")
             if self.find(r"^战斗$", (985, 409, 60, 29)):
                 self.log(f"已确认战斗菜单展开（打开{clicks}次）")
                 return True
@@ -405,6 +433,17 @@ class DungeonOpenMenu(ScreenAction):
                 # A click receipt or frozen pixels do not confirm navigation.
                 # Retry only after fresh captures still show the known home.
                 if now - home_since >= 1 and now >= retry_after:
+                    if self.find(r"载入|加载|连接中|更新中|重试|网络|维护|断开连接|是否|确认|确定|取消",
+                                 (400, 270, 480, 200)) or self.node("Global_ItemObtained"):
+                        raise RuntimeError("检测到加载、网络提示或弹窗，停止打开菜单")
+                    # Popup OCR can be slow. Refresh again before deciding
+                    # whether this is still the closed lobby menu.
+                    self.capture()
+                    if self.find(r"^战斗$", (985, 409, 60, 29)):
+                        return True
+                    if not self.node("HomeFlagCloseReturnMain"):
+                        home_since = None
+                        continue
                     if clicks >= 2:
                         raise RuntimeError("两次打开后仍在大厅，停止导航")
                     clicks += 1
@@ -523,6 +562,14 @@ class FavorTalk(ScreenAction):
                 self.pause(.4)
         raise RuntimeError(f"{name}的对话状态无法确认，停止")
 
+    def close_detail(self):
+        self.click(1235, 37)
+        # Wait for the character detail sheet to close before looping;
+        # otherwise a fast follow-up X tap closes the talk list itself.
+        self.wait_for(
+            lambda: not self.detail_name() and bool(self.find(r"对话次数", (22, 73, 245, 45))),
+            attempts=10)
+
     def execute(self):
         limit = max(0, min(7, int(self.param.get("limit", 7))))
         if not limit:
@@ -565,7 +612,7 @@ class FavorTalk(ScreenAction):
                 already_done = self.find(r"对话完成|已完成|1\s*/\s*1", (735, 575, 235, 90))
                 if name in self.seen or already_done:
                     self.seen.add(name)
-                    self.click(1235, 37)
+                    self.close_detail()
                     continue
                 button = self.find(r"^对话\s*[>›]?$", (738, 625, 220, 42))
                 if not button:
@@ -585,7 +632,7 @@ class FavorTalk(ScreenAction):
                 else:
                     unconfirmed.append(name)
                     self.log(f"{name}剧情返回后次数未变化，跳过该角色，继续寻找可完成每日对话的角色")
-                self.click(1235, 37)
+                self.close_detail()
                 continue
             if not self.find(r"对话次数", (22, 73, 245, 45)):
                 raise RuntimeError("没有进入好感对话列表")
@@ -598,6 +645,7 @@ class FavorTalk(ScreenAction):
             if available:
                 pending_candidate = character_key(available[0].text)
                 self.click_row(available[0])
+                self.wait_for(lambda: bool(self.detail_name()), attempts=6)
                 continue
             signature = tuple(character_key(r.text) for r in candidates)
             if signature == last_bottom or scrolls >= 18:
@@ -701,10 +749,23 @@ class ArenaDaily(ScreenAction):
         entered = False
         free_submitted = False
         refresh_at = None
+        refresh_errors = 0
+        refresh_after = 0.
         last_state = None
         progress_at = time.monotonic()
         while True:
             self.capture()
+            if self.close_retry_notice():
+                if refresh_at is None:
+                    raise RuntimeError("竞技场提示请稍后再试，已关闭提示；挑战结果未确认，不重复提交")
+                refresh_errors += 1
+                if refresh_errors >= 3:
+                    raise RuntimeError("竞技场刷新列表连续3次提示请稍后再试，已关闭提示，停止本项")
+                refresh_at = None
+                refresh_after = time.monotonic() + 5 * refresh_errors
+                last_state = None
+                self.log(f"刷新列表提示请稍后再试，等待{5 * refresh_errors}秒后重新核对对手；未重发挑战")
+                continue
             quote_rows = self.ocr(r".+", (380, 285, 530, 145))
             quote = arena_cost(" ".join(row.text for row in quote_rows))
             cancel = self.find(r"取消", (380, 450, 260, 100))
@@ -722,8 +783,9 @@ class ArenaDaily(ScreenAction):
                     free_submitted = True
                     free_used += 1
                     self.log(f"确认0钻石免费机会（本轮第{free_used}次）")
-            elif self.find(r"门票不足|票券不足|次数不足|今日.*已用完|免费.*已用完|挑战次数.*上限",
-                           (330, 240, 640, 330)):
+            elif (not free_submitted
+                  and self.find(r"门票不足|票券不足|次数不足|今日.*已用完|免费.*已用完|挑战次数.*上限",
+                                (330, 240, 640, 330))):
                 if cancel:
                     self.click_row(cancel)
                 self.log(f"没有剩余票券或免费机会，本轮已挑战{started}次，正常结束")
@@ -757,20 +819,24 @@ class ArenaDaily(ScreenAction):
                 challenge = self.find(r"^挑战$", (1110, 140, 170, 550))
                 if challenge:
                     refresh_at = None
+                    refresh_errors = 0
+                    refresh_after = 0.
                     self.click_row(challenge)
                 elif self.find(r"赛季.*结束|无法挑战|暂无对手", (300, 170, 930, 450)):
                     self.log("当前没有可挑战对手，正常结束")
                     return True
                 elif len(self.ocr(r"^WIN$", (1120, 140, 160, 550))) >= 3:
                     refresh = self.find(r"刷新列表", (1050, 80, 225, 50))
-                    if refresh and refresh_at is None:
+                    if refresh and refresh_at is None and time.monotonic() >= refresh_after:
                         refresh_at = time.monotonic()
                         self.click_row(refresh, 1.2)
                         self.log("本批三名对手已完成，刷新下一批对手")
                     elif refresh_at is not None and time.monotonic() - refresh_at > 15:
                         self.log("刷新后没有新的可挑战对手，本轮正常结束")
                         return True
-            elif (ready := self.find(r"^进入$", (1030, 620, 220, 85))):
+                    else:
+                        self.pause(.5)
+            elif (ready := self.find(r"^(?:[-—–_·•.~|]?\d+\s*)?进入$", (1030, 620, 220, 85))):
                 state = "ready"
                 if started >= limit:
                     self.log(f"达到本轮最多{limit}次，正常结束")
@@ -808,9 +874,14 @@ class StonehengeGate(ScreenAction):
             return bool(self.context.override_next(self.argv.node_name, []))
         for _ in range(10):
             self.capture()
+            if self.close_reward():
+                continue
             if self.find(r"^巨石阵$", (125, 535, 130, 70)):
                 self.log("已返回副本列表，继续已开启的巨石阵")
                 return bool(self.context.override_next(self.argv.node_name, ["副本_点击巨石阵"]))
+            if self.find(r"副本.*一键扫荡", (460, 40, 360, 65)):
+                self.click(1151, 71, .9)
+                continue
             # Keep the neighboring paid Sweep button out of OCR. The wider
             # crop split 一键扫荡 into '-' and 键扫荡 on the peer's saved frames.
             if (self.find(r"一键扫荡", (690, 635, 145, 55))
@@ -823,6 +894,36 @@ class StonehengeGate(ScreenAction):
                 continue
             self.pause(.5)
         raise RuntimeError("无法从扫荡页面返回巨石阵入口，停止")
+
+
+class GemOpenMenu(ScreenAction):
+    label = "宝石入口"
+    timeout = 40
+
+    def execute(self):
+        clicks, menu_frames, ready_frames = 0, 0, 0
+        retry_after = 0
+        for _ in range(24):
+            self.capture()
+            if self.find(r"宝石合成", (340, 73, 170, 50)):
+                ready_frames += 1
+                if ready_frames >= 2:
+                    return True
+            else:
+                ready_frames = 0
+            menu = self.find(r"游戏专属编号", (850, 55, 350, 50))
+            button = self.find(r"^宝石$", (865, 597, 95, 36)) if menu else None
+            menu_frames = menu_frames + 1 if button else 0
+            if menu_frames >= 2 and time.monotonic() >= retry_after:
+                if clicks >= 2:
+                    raise RuntimeError("两次点击宝石图标后仍在菜单，未开始合成")
+                # The caption is below the actual icon's hit area.
+                self.click(button.box.x + button.box.w // 2, button.box.y - 25, 1)
+                clicks += 1
+                retry_after = time.monotonic() + 2
+                menu_frames = 0
+            self.pause(.4)
+        raise RuntimeError("未确认打开宝石合成页面，未开始合成")
 
 
 class GemCombine(ScreenAction):
@@ -892,7 +993,7 @@ def squad_free_status(text):
     compact = re.sub(r"[\s.。·]", "", text).replace("／", "/")
     if re.search(r"1/1", compact):
         return True
-    if re.search(r"0/1", compact) or re.fullmatch(r"\d+开始匹配|开始匹配\d+", compact):
+    if re.search(r"0/1", compact) or re.fullmatch(r"[-—–_·•.~|]?\d+开始匹配|开始匹配\d+", compact):
         return False
     return None
 
@@ -904,6 +1005,66 @@ class SquadDaily(ScreenAction):
     def result(self):
         return self.find(r"CLEAR|FAIL|DEFEAT|胜利|失败", (360, 75, 580, 180))
 
+    def free_status(self):
+        rows = self.ocr(r".+", (950, 640, 250, 50))
+        status = squad_free_status("".join(r.text for r in rows))
+        if status is None and self.node("LocalSquad_TicketMode"):
+            return False
+        return status
+
+    def ticket_balance(self):
+        if not self.node("LocalSquad_TicketBalance"):
+            return None
+        text = "".join(row.text for row in self.ocr(r".+", (1140, 18, 65, 35)))
+        text = re.sub(r"\s", "", text)
+        return int(text) if re.fullmatch(r"\d+", text) else None
+
+    def leave_result(self, result):
+        # The retained CLEAR frame starts a five-second automatic next run.
+        # Stop it before OCR of the loot-covered return area can use that time.
+        checked = self.node("LocalSquad_AutoRepeatChecked")
+        repeat_closed = True
+        if checked:
+            self.click_row(checked.best_result, .1)
+            repeat_closed = self.wait_for(
+                lambda: (not self.node("LocalSquad_AutoRepeatChecked")
+                         and self.find(r"5秒后将自动前往", (575, 235, 250, 50))),
+                attempts=4, stable=2)
+            if repeat_closed:
+                self.log("已关闭结算页5秒自动前往，继续退出本次免费战斗")
+        back = self.find(r"^返回$", (640, 500, 640, 220))
+        if not back:
+            if not repeat_closed:
+                raise RuntimeError("小队自动前往未确认关闭，且未找到返回按钮，保留失败现场")
+            return False
+        self.log(f"小队副本已结算：{result.text}")
+        self.click_row(back, .2)
+
+        def returned():
+            return (not self.result()
+                    and (self.find(r"开始匹配", (940, 638, 270, 58))
+                         or self.node("HomeFlagCloseReturnMain")))
+
+        if not self.wait_for(returned, attempts=24, stable=2):
+            raise RuntimeError("已点击小队返回，但仍在结算页面或未确认退场；不会重复匹配")
+        if not repeat_closed:
+            raise RuntimeError("已退出小队，但未确认自动前往开关关闭，停止后续匹配")
+        return True
+
+    def confirm_free_result(self, before):
+        stable, after = 0, None
+        for _ in range(12):
+            self.capture()
+            after = self.ticket_balance()
+            if after is not None and after < before:
+                raise RuntimeError(f"小队门票发生消耗：{before}->{after}，本轮不能记为免费成功")
+            stable = stable + 1 if after == before and self.free_status() is False else 0
+            if stable >= 2:
+                self.log(f"免费小队已完成并退出，门票{before}->{after}，免费次数已用完")
+                return True
+            self.pause(.4)
+        raise RuntimeError(f"小队已退出，但免费次数或门票未确认：{before}->{after}，不重复匹配")
+
     def execute(self):
         if int(self.param.get("limit", 1)) <= 0:
             self.log("本轮上限为0，跳过")
@@ -912,23 +1073,55 @@ class SquadDaily(ScreenAction):
         # becomes a ticket icon and amount; do not treat that as another free run.
         button = self.find(r"开始匹配", (940, 638, 270, 58))
         if not button:
+            # A previous run may have stopped on CLEAR. Finish that result
+            # before considering any new free match.
+            for _ in range(12):
+                result = self.result()
+                if not result:
+                    break
+                if self.leave_result(result):
+                    return True
+                self.pause(.5)
+                self.capture()
             raise RuntimeError("未确认小队副本匹配页面")
-        rows = self.ocr(r".+", (950, 640, 250, 50))
-        status = squad_free_status("".join(r.text for r in rows))
-        if status is None and self.node("LocalSquad_TicketMode"):
-            status = False
+        status = self.free_status()
         if status is False:
             self.log("每日免费匹配已用完；不消耗额外小队门票，正常结束")
             return True
         if status is None:
             raise RuntimeError("无法确认小队副本的免费次数，不开始匹配")
-        self.click(1070, 665)
-        for _ in range(15):
-            if self.find(r"是否前往小队副本房间", (470, 320, 360, 70)):
+        stable, before = 0, None
+        for _ in range(8):
+            self.capture()
+            button = self.find(r"开始匹配", (940, 638, 270, 58))
+            current = self.free_status() if button else None
+            if current is False:
+                raise RuntimeError("匹配前免费次数已变化，本次未点击匹配")
+            tickets = self.ticket_balance() if button and current is True else None
+            if tickets is not None and current is True:
+                stable = stable + 1 if tickets == before else 1
+                before = tickets
+            else:
+                stable, before = 0, None
+            if stable >= 3:
+                break
+            self.pause(.5)
+        else:
+            raise RuntimeError("匹配页面、免费1/1及门票数量尚未稳定，本次未点击匹配")
+        self.log(f"确认每日免费1/1，当前小队门票{before}；仅提交一次匹配")
+        self.click(button.box.x + button.box.w // 2,
+                   button.box.y + button.box.h // 2, 1)
+        for _ in range(24):
+            if self.find(r"是否(?:前往|进入).*小队(?:副本|突袭).*房间", (420, 285, 460, 150)):
                 confirm = self.find(r"确认", (500, 445, 280, 55))
                 if not confirm:
                     raise RuntimeError("未找到进入小队房间的确认按钮")
                 self.click_row(confirm)
+                break
+            # Some matching responses enter the room directly. Do not wait
+            # for a dialog that has already disappeared or resend the match.
+            if (not self.find(r"开始匹配", (940, 638, 270, 58))
+                    and (self.node("LocalSquad_RoomExit") or self.result())):
                 break
             self.pause(.4)
             self.capture()
@@ -938,14 +1131,8 @@ class SquadDaily(ScreenAction):
         while time.monotonic() < battle_until:
             self.capture()
             result = self.result()
-            # Cover both observed lower-right result layouts.
-            back = self.find(r"^返回$", (640, 500, 640, 220)) if result else None
-            if result and back:
-                self.log(f"小队副本已结算：{result.text}")
-                self.click_row(back, 1)
-                if not self.wait_for(lambda: not self.result(), attempts=20, stable=2):
-                    raise RuntimeError("已点击小队返回，但仍在结算页面；不会重复匹配")
-                return True
+            if result and self.leave_result(result):
+                return self.confirm_free_result(before)
             if self.find(r"门票不足|次数不足|今日.*已用完", (350, 250, 600, 200)):
                 self.log("当前没有可用的免费次数，正常结束")
                 return True
@@ -970,6 +1157,7 @@ class SquadDaily(ScreenAction):
 SHOP_EXCHANGE_CATEGORIES = (
     "商品-交易所-消耗品", "商品-交易所-突袭", "商品-交易所-公会",
     "商品-交易所-竞技场", "商品-交易所-夏日币", "商品-交易所-南瓜币",
+    "商品-交易所-驯鹿币",
 )
 
 
@@ -1006,8 +1194,8 @@ class ShopExchangeFinish(CustomAction):
                     raise RuntimeError("无法确认交易所分类开关")
                 if enabled:
                     pending.append(name)
-            # Summer currency is an optional event tab and can disappear.
-            missing = [name for name in pending if name not in ("商品-交易所-夏日币", "商品-交易所-南瓜币")]
+            # Optional event tabs can disappear; the sidebar search runs first.
+            missing = [name for name in pending if name not in ("商品-交易所-夏日币", "商品-交易所-南瓜币", "商品-交易所-驯鹿币")]
             if missing:
                 raise RuntimeError("已开启分类尚未处理: " + "、".join(missing))
             if pending:
@@ -1053,7 +1241,7 @@ class ShopFreeGift(ScreenAction):
         next_open = 0
         for _ in range(65):
             self.capture()
-            if self.close_reward():
+            if (submitted or popup_opened) and self.close_reward():
                 reward_seen = True
                 continue
             popup = self.find(r"购买商品", (540, 75, 210, 60))
@@ -1075,7 +1263,8 @@ class ShopFreeGift(ScreenAction):
                     continue
                 if not free and not submitted:
                     raise RuntimeError("没有确认礼包为免费，不购买")
-            elif self.find(r"已购买过该商品|今日已购买|购买次数.*上限", (340, 240, 600, 200)):
+            elif (submitted or popup_opened) and self.find(
+                    r"已购买过该商品|今日已购买|购买次数.*上限", (340, 240, 600, 200)):
                 # Close only this known message; never send it back to the buy loop.
                 confirm = self.find(r"确认|确定", (450, 420, 400, 105))
                 self.click_row(confirm) if confirm else self.click(921, 243)
@@ -1142,7 +1331,8 @@ ACTIONS = {"LocalGuildClaimReward": GuildClaimReward(), "LocalFavorTalk": FavorT
            "LocalGuildDonationLimit": GuildDonationLimit(),
            "LocalGuildInvest": GuildInvest(), "LocalTreasureQuickFree": TreasureQuickFree(),
            "LocalDungeonOpenMenu": DungeonOpenMenu(),
-           "LocalArenaDaily": ArenaDaily(), "LocalGemCombine": GemCombine(),
+           "LocalArenaDaily": ArenaDaily(), "LocalGemOpenMenu": GemOpenMenu(),
+           "LocalGemCombine": GemCombine(),
            "LocalSquadDaily": SquadDaily(), "LocalShopFreeGift": ShopFreeGift(),
            "LocalStonehengeGate": StonehengeGate(),
            "LocalShopCategoryClick": ShopCategoryClick(),
