@@ -9,6 +9,7 @@ from pathlib import Path
 from maa.define import Rect
 from maa.pipeline import JTemplateMatch
 
+from agent import speed_mode
 from agent.daily_actions import ScreenAction
 
 
@@ -127,12 +128,17 @@ class SeasonalScreen(ScreenAction):
     def open_menu(self, label):
         self.home()
         clicks = 0
-        for _ in range(12):
+        retry_after = 0
+        for _ in range(16):
             menu_open = self.find(r"游戏专属编号", (850, 55, 350, 50))
             if not menu_open:
-                if self.node("HomeFlagCloseReturnMain") and clicks < 2:
+                if (self.node("HomeFlagCloseReturnMain") and clicks < 2
+                        and time.monotonic() >= retry_after):
                     clicks += 1
                     self.click(1236, 36, 1)
+                    # Wait for the slide-in animation before assuming the tap dropped;
+                    # otherwise a fast follow-up click toggles the menu shut.
+                    retry_after = time.monotonic() + 2
                     continue
                 self.pause(.4)
                 self.capture()
@@ -414,7 +420,7 @@ class RaidSweep(SeasonalScreen):
                     current = (self.ticket_balance(), remaining)
                     if current != previous:
                         previous, stable_since = current, time.monotonic()
-                    if time.monotonic() - stable_since >= 2:
+                    if time.monotonic() - stable_since >= (0.8 if speed_mode.is_fast() else 2):
                         return current
                 else:
                     previous, stable_since = None, None
@@ -1077,7 +1083,8 @@ class SecretCow(SeasonalScreen):
             self.swipe(1100, 400, 200, 400)
         else:
             raise RuntimeError("副本页面没有找到秘密奶牛副本")
-        for _ in range(12):
+        until = time.monotonic() + 12
+        while time.monotonic() < until:
             if self.title():
                 return
             self.pause(.4)
@@ -1085,8 +1092,12 @@ class SecretCow(SeasonalScreen):
         raise RuntimeError("未确认秘密奶牛副本页面")
 
     def to_team(self):
-        for _ in range(12):
-            if self.title() and self.find(r"进入", (1000, 635, 200, 60)):
+        until = time.monotonic() + 15
+        while time.monotonic() < until:
+            if (self.title()
+                    and self.find(r"^队伍编排$", (65, 635, 160, 55))
+                    and self.find(r"进入", (1000, 635, 200, 60))
+                    and self.free_remaining() not in (None, -1)):
                 return True
             choose = self.find(r"^选择$", (890, 630, 310, 50))
             if choose and self.title():

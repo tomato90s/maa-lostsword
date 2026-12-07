@@ -474,6 +474,33 @@ class NewDailyTests(unittest.TestCase):
         self.assertEqual(model.results, 1)
         self.assertFalse(squad_free_status('-1开始匹配'))
 
+    def test_arena_fading_ticket_shortage_dialog_after_free_confirm_does_not_exit_early(self):
+        model = ArenaModel(limit=1, tickets=0, free=1)
+        normal_find, normal_click = model.find, model.click_row
+        fading = [0]
+        import re
+        def click_row(item, delay=.5):
+            if item.tag == 'confirm':
+                model.events.append('confirm')
+                model.free -= 1
+                fading[0] = 2
+                model.state = 'battle'
+            else:
+                normal_click(item, delay)
+        def capture():
+            if fading[0] > 0:
+                fading[0] -= 1
+        def find(pattern, roi=None):
+            if fading[0] > 0:
+                if '门票不足' in pattern:
+                    return row('竞技场门票不足。')
+                return None
+            return normal_find(pattern, roi)
+        model.capture, model.click_row, model.find = capture, click_row, find
+        self.assertTrue(model.execute())
+        self.assertEqual(model.results, 1)
+        self.assertEqual(model.events.count('confirm'), 1)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

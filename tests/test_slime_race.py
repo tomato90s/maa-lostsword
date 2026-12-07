@@ -54,7 +54,8 @@ class RaceReplay(SlimeRace):
 class SlimeRaceTests(unittest.TestCase):
     def test_rank_rewards_are_per_ticket(self):
         self.assertEqual([expected_reward(7, rank) for rank in range(1, 6)], [3500, 2800, 2450, 2100, 1750])
-        for tickets, rank in ((0, 1), (8, 1), (True, 1), (1, 0), (1, 6)):
+        self.assertEqual(expected_reward(14, 1), 7000)
+        for tickets, rank in ((0, 1), (-1, 1), (1000, 1), (True, 1), (1, 0), (1, 6)):
             with self.assertRaises(RuntimeError): expected_reward(tickets, rank)
 
     def test_clock_must_be_a_valid_minute_second_pair(self):
@@ -136,13 +137,30 @@ class SlimeRaceTests(unittest.TestCase):
             week_spent([{**row, "status": "settled", "attempt": "a", "rank": 4, "coins": 300}], "Player", "2026-W46")
 
     def test_balancing_uses_only_the_available_tickets(self):
-        for count in range(1,8):
+        for count in (1, 2, 3, 4, 5, 6, 7, 10, 14, 15, 21, 35):
             allocation = balanced_allocation(count)
             self.assertEqual(sum(allocation), count)
             self.assertLessEqual(max(allocation)-min(allocation), 1)
         self.assertEqual(balanced_allocation(7), (1,1,1,2,2))
-        for count in (0,8,True):
+        self.assertEqual(balanced_allocation(10), (2,2,2,2,2))
+        self.assertEqual(balanced_allocation(14), (2,3,3,3,3))
+        self.assertEqual(balanced_allocation(15), (3,3,3,3,3))
+        self.assertEqual(balanced_allocation(21), (4,4,4,4,5))
+        for count in (0, -1, 1000, True):
             with self.assertRaises(RuntimeError): balanced_allocation(count)
+
+    def test_multi_week_tickets_split_evenly_and_settle(self):
+        replay = RaceReplay()
+        replay.remaining = 15
+        row = replay.submit(15)
+        self.assertEqual(row["tickets"], 15)
+        self.assertEqual(row["allocation"], [3, 3, 3, 3, 3])
+        self.assertEqual(len(replay.commits), 1)
+        results = [{"name": name, "rank": rank, "tickets": count,
+                    "coins": expected_reward(count, rank, row["rank_rewards"])}
+                   for rank, (name, count) in enumerate(zip(row["names"], row["allocation"]), 1)]
+        receipt = settled_allocations(results, row)
+        self.assertEqual((receipt["tickets"], receipt["coins"]), (15, 5400))
 
     def test_late_or_non_betting_panels_never_add_a_ticket(self):
         for seconds in (None,0,19):
@@ -300,6 +318,28 @@ class SlimeRaceTests(unittest.TestCase):
         self.assertTrue(replay.wait_and_play(None))
         self.assertEqual(clicks, [(860, 610), (640, 626)])
         self.assertEqual(replay.commits, [])
+
+    def test_single_dropped_plus_tap_retries_once_and_still_requires_exact_match(self):
+        replay = RaceReplay()
+        dropped = [True]
+        orig_click = replay.click
+        replay.pause = lambda seconds=0: None
+        def flaky_click(x, y, delay=0):
+            if x == 735 and y == ROW_Y[0] and dropped[0]:
+                dropped[0] = False
+                return  # First '+' tap dropped by UI
+            orig_click(x, y, delay)
+        replay.click = flaky_click
+        row = replay.submit(7)
+        self.assertEqual(row["allocation"], [1, 1, 1, 2, 2])
+        self.assertEqual(len(replay.commits), 1)
+
+        stuck = RaceReplay()
+        stuck.pause = lambda seconds=0: None
+        stuck.click = lambda x, y, delay=0: None
+        with self.assertRaisesRegex(RuntimeError, "史莱姆逐项加票结果不一致"):
+            stuck.submit(7)
+        self.assertEqual(stuck.commits, [])
 
 
 if __name__ == "__main__": unittest.main()

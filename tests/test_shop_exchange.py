@@ -16,9 +16,15 @@ TASK = json.loads((ROOT / "assets/resource/tasks/daily/shop_task.json").read_tex
 PIPELINE = json.loads((ROOT / "assets/resource/pipeline/商店.json").read_text(encoding="utf-8"))
 
 
+CATEGORY_OPTIONS = [
+    opt for opt in TASK["task"][0]["option"]
+    if opt not in ("Local_ShopMode", "Local_ShopAllowDiamond")
+]
+
+
 def configured(choices):
     nodes = copy.deepcopy(PIPELINE)
-    for option, enabled in zip(TASK["task"][0]["option"], choices):
+    for option, enabled in zip(CATEGORY_OPTIONS, choices):
         case = next(case for case in TASK["option"][option]["cases"]
                     if case["name"] == ("开启" if enabled else "关闭"))
         for name, override in case["pipeline_override"].items():
@@ -48,7 +54,7 @@ class Context:
 
 class ShopExchangeTests(unittest.TestCase):
     def test_all_switch_combinations_are_independent(self):
-        self.assertEqual(len(TASK["task"][0]["option"]), 7)
+        self.assertEqual(len(CATEGORY_OPTIONS), 7)
         for choices in itertools.product((False, True), repeat=7):
             with self.subTest(choices=choices):
                 nodes = configured(choices)
@@ -56,7 +62,9 @@ class ShopExchangeTests(unittest.TestCase):
                 self.assertEqual(tuple(nodes[name]["enabled"] for name in SHOP_EXCHANGE_CATEGORIES), choices)
 
     def test_default_configuration_only_handles_free_gift(self):
-        self.assertTrue(all(option["default_case"] == "关闭" for option in TASK["option"].values()))
+        self.assertTrue(all(TASK["option"][opt]["default_case"] == "关闭" for opt in CATEGORY_OPTIONS))
+        self.assertEqual(TASK["option"]["Local_ShopAllowDiamond"]["default_case"], "关闭")
+        self.assertEqual(TASK["option"]["Local_ShopMode"]["default_case"], "按游戏设定")
         self.assertFalse(configured((False,) * 7)["商店-交易所"]["enabled"])
         self.assertNotIn("Local_ShopPolicy", PIPELINE)
         self.assertNotIn("Local_ShopBatchLimit", TASK["option"])
@@ -102,6 +110,8 @@ class ShopExchangeTests(unittest.TestCase):
         scan = next_nodes.index("[JumpBack]Local_ShopScrollCategories")
         self.assertLess(next_nodes.index("[JumpBack]商品-交易所-驯鹿币"), scan)
         self.assertLess(scan, next_nodes.index("Local_ShopExchangeDone"))
+        self.assertGreaterEqual(PIPELINE["Local_ShopScrollCategories"].get("max_hit", 0), 1)
+        self.assertLessEqual(PIPELINE["Local_ShopScrollCategories"]["max_hit"], 10)
 
     def test_known_purchase_popup_is_closed_before_entering_another_category(self):
         next_nodes = PIPELINE["商店-交易所"]["next"]

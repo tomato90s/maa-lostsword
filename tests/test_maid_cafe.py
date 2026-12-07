@@ -82,6 +82,43 @@ class MaidCafeTests(unittest.TestCase):
         action.open_cafe()
         self.assertEqual(phase[0], "menu")
 
+    def test_doorstep_missing_player_name_still_steps_into_visible_door(self):
+        action = MaidCafe()
+        steps, entered = [], [False]
+        action.enter = action.capture = action.log = lambda *args: None
+        action.village = lambda: True
+        action.room = lambda: entered[0]
+        action.leave_spawn = lambda: steps.append("leave_spawn")
+        action.move = lambda *args: self.fail("Must not walk past a visible maid cafe door")
+        action.match = lambda *args: (596, 97, 126, 165)
+        players = [(650, 560), None]
+        action.player = lambda: players.pop(0) if players else None
+        def walk(dx, dy, duration):
+            steps.append((dx, dy))
+            if len([s for s in steps if isinstance(s, tuple)]) >= 2:
+                entered[0] = True
+        action.walk = walk
+        action.enter_cafe_room()
+        self.assertEqual(steps, ["leave_spawn", (16, -83), (16, -120)])
+
+    def test_east_wall_stall_reverses_search_direction_to_find_maid_cafe(self):
+        import numpy as np
+        action = MaidCafe()
+        moves, entered = [], [False]
+        frame = np.full((720, 1280, 3), 100, dtype=np.uint8)
+        action.image = frame
+        action.enter = action.capture = action.leave_spawn = action.log = lambda *args: None
+        action.village = lambda: True
+        action.room = lambda: entered[0]
+        action.player = lambda: (640, 620)
+        action.match = lambda *args: (596, 97, 126, 165) if (-1 in moves) else None
+        action.walk = lambda dx, dy, dur: entered.__setitem__(0, True)
+        action.move = lambda dx, dy, dur: moves.append(dx)
+        action.enter_cafe_room()
+        self.assertIn(1, moves)
+        self.assertIn(-1, moves)
+        self.assertTrue(entered[0])
+
     def run_cafe(self, model):
         with patch("agent.maid_cafe_actions.time.monotonic", lambda: model.clock):
             return model.execute()

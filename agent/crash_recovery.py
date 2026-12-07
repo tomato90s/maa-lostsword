@@ -10,6 +10,8 @@ from maa.define import MaaBool, MaaControllerHandle, MaaCtrlId, MaaStringBufferH
 from maa.library import Library
 from maa.pipeline import JOCR
 
+from agent import speed_mode
+
 
 PACKAGE = "com.wemadeconnect.aos.lostdgl"
 CHECK_COMMAND = (
@@ -33,6 +35,7 @@ def preference_from_config(config, instance_id=None):
 
 
 def initialize_preferences(root):
+    speed_mode.initialize_speed_preferences(root)
     try:
         config = json.loads((Path(root) / "config/mxu-maa-lostsword.json").read_text(
             encoding="utf-8-sig"))
@@ -51,6 +54,18 @@ class SetRecoveryPolicy(CustomAction):
         RECOVERY_SETTINGS["enabled"] = enabled
         ACTIONS["LocalCrashRecovery"].restart_count = 0
         print(f"[自动拉起] 本轮{'开启' if enabled else '关闭'}", flush=True)
+        get_node = getattr(context, "get_node_data", None)
+        if callable(get_node):
+            node = get_node("Local_SpeedPolicy") or {}
+            action = node.get("action", {}) if isinstance(node, dict) else {}
+            sparam = (action.get("param") or {}).get("custom_action_param") if isinstance(action, dict) else None
+            if isinstance(sparam, str):
+                sparam = json.loads(sparam or "{}")
+            if isinstance(sparam, dict) and isinstance(sparam.get("fast"), bool):
+                speed_mode.set_fast(sparam["fast"])
+        print(f"[运行速度] 本轮{'快速模式' if speed_mode.is_fast() else '保守模式'}", flush=True)
+        if speed_mode.is_fast():
+            speed_mode.apply_fast_pipeline(context)
         return True
 
 

@@ -9,6 +9,7 @@ from maa.custom_action import CustomAction
 from maa.define import Rect
 from maa.pipeline import JOCR
 
+from agent import speed_mode
 from agent.local_actions import action_param
 
 
@@ -29,6 +30,8 @@ class ScreenAction(CustomAction):
                 raise RuntimeError("任务参数必须为对象")
             self.deadline = time.monotonic() + self.timeout
             self.connection_wait_used = 0.
+            if speed_mode.is_fast():
+                speed_mode.apply_fast_pipeline(context)
             self.capture()
             return self.execute()
         except Exception as exc:
@@ -42,6 +45,7 @@ class ScreenAction(CustomAction):
             raise RuntimeError("达到等待上限，停止当前任务")
 
     def pause(self, seconds=.4):
+        seconds = speed_mode.scale_delay(seconds)
         until = time.monotonic() + seconds
         while time.monotonic() < until:
             self.check()
@@ -558,6 +562,14 @@ class FavorTalk(ScreenAction):
                 self.pause(.4)
         raise RuntimeError(f"{name}的对话状态无法确认，停止")
 
+    def close_detail(self):
+        self.click(1235, 37)
+        # Wait for the character detail sheet to close before looping;
+        # otherwise a fast follow-up X tap closes the talk list itself.
+        self.wait_for(
+            lambda: not self.detail_name() and bool(self.find(r"对话次数", (22, 73, 245, 45))),
+            attempts=10)
+
     def execute(self):
         limit = max(0, min(7, int(self.param.get("limit", 7))))
         if not limit:
@@ -600,7 +612,7 @@ class FavorTalk(ScreenAction):
                 already_done = self.find(r"对话完成|已完成|1\s*/\s*1", (735, 575, 235, 90))
                 if name in self.seen or already_done:
                     self.seen.add(name)
-                    self.click(1235, 37)
+                    self.close_detail()
                     continue
                 button = self.find(r"^对话\s*[>›]?$", (738, 625, 220, 42))
                 if not button:
@@ -620,7 +632,7 @@ class FavorTalk(ScreenAction):
                 else:
                     unconfirmed.append(name)
                     self.log(f"{name}剧情返回后次数未变化，跳过该角色，继续寻找可完成每日对话的角色")
-                self.click(1235, 37)
+                self.close_detail()
                 continue
             if not self.find(r"对话次数", (22, 73, 245, 45)):
                 raise RuntimeError("没有进入好感对话列表")
@@ -633,6 +645,7 @@ class FavorTalk(ScreenAction):
             if available:
                 pending_candidate = character_key(available[0].text)
                 self.click_row(available[0])
+                self.wait_for(lambda: bool(self.detail_name()), attempts=6)
                 continue
             signature = tuple(character_key(r.text) for r in candidates)
             if signature == last_bottom or scrolls >= 18:
@@ -770,8 +783,9 @@ class ArenaDaily(ScreenAction):
                     free_submitted = True
                     free_used += 1
                     self.log(f"确认0钻石免费机会（本轮第{free_used}次）")
-            elif self.find(r"门票不足|票券不足|次数不足|今日.*已用完|免费.*已用完|挑战次数.*上限",
-                           (330, 240, 640, 330)):
+            elif (not free_submitted
+                  and self.find(r"门票不足|票券不足|次数不足|今日.*已用完|免费.*已用完|挑战次数.*上限",
+                                (330, 240, 640, 330))):
                 if cancel:
                     self.click_row(cancel)
                 self.log(f"没有剩余票券或免费机会，本轮已挑战{started}次，正常结束")
@@ -1227,7 +1241,7 @@ class ShopFreeGift(ScreenAction):
         next_open = 0
         for _ in range(65):
             self.capture()
-            if self.close_reward():
+            if (submitted or popup_opened) and self.close_reward():
                 reward_seen = True
                 continue
             popup = self.find(r"购买商品", (540, 75, 210, 60))
@@ -1249,7 +1263,8 @@ class ShopFreeGift(ScreenAction):
                     continue
                 if not free and not submitted:
                     raise RuntimeError("没有确认礼包为免费，不购买")
-            elif self.find(r"已购买过该商品|今日已购买|购买次数.*上限", (340, 240, 600, 200)):
+            elif (submitted or popup_opened) and self.find(
+                    r"已购买过该商品|今日已购买|购买次数.*上限", (340, 240, 600, 200)):
                 # Close only this known message; never send it back to the buy loop.
                 confirm = self.find(r"确认|确定", (450, 420, 400, 105))
                 self.click_row(confirm) if confirm else self.click(921, 243)

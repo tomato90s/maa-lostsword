@@ -7,8 +7,8 @@
                 "system"
             ],
             "label": "🎮启动游戏",
-            "option": ["Local_AutoRecovery"],
-            "description": "启动并登录游戏；子选项控制任务运行中闪退后的自动拉起。"
+            "option": ["Local_AutoRecovery", "Local_FastMode"],
+            "description": "启动并登录游戏；子选项控制闪退后自动拉起与运行速度模式。"
         }
     ],
     "option": {
@@ -20,6 +20,16 @@
             "cases": [
                 {"name": "开启", "pipeline_override": {"startup": {"action": {"param": {"custom_action_param": {"enabled": true}}}}}},
                 {"name": "关闭", "pipeline_override": {"startup": {"action": {"param": {"custom_action_param": {"enabled": false}}}}}}
+            ]
+        },
+        "Local_FastMode": {
+            "type": "select",
+            "label": "运行速度模式",
+            "description": "默认按保守模式运行；开启快速模式后缩短常规等待、轮询与页面切换间隔，同时保留所有余额核对、零钻保护与防重复提交校验。",
+            "default_case": "保守（默认）",
+            "cases": [
+                {"name": "保守（默认）", "pipeline_override": {"Local_SpeedPolicy": {"action": {"param": {"custom_action_param": {"fast": false}}}}}},
+                {"name": "快速模式", "pipeline_override": {"Local_SpeedPolicy": {"action": {"param": {"custom_action_param": {"fast": true}}}}}}
             ]
         }
     }

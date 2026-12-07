@@ -193,7 +193,8 @@ class VillageHunt(SeasonalScreen):
         if not entry or not self.node("HomeFlagCloseReturnMain"):
             raise RuntimeError("未确认大厅村庄入口")
         self.click_row(entry,3)
-        for _ in range(18):
+        until = time.monotonic() + 18
+        while time.monotonic() < until:
             self.capture()
             if self.village():
                 # The HUD flashes in before the arrival finishes; moving then

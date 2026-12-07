@@ -3,6 +3,8 @@ import json
 from maa.custom_action import CustomAction
 from maa.context import Context
 
+from agent import speed_mode
+
 
 def _offset_center(box, offset_x=0, offset_y=0):
     x, y, w, h = box
@@ -31,6 +33,8 @@ class DisableNode(CustomAction):
 
 class NodeOverride(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
+        if speed_mode.is_fast():
+            speed_mode.apply_fast_pipeline(context)
         ppover = json.loads(argv.custom_action_param)
         if not ppover:
             return CustomAction.RunResult(success=True)

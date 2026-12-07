@@ -53,7 +53,7 @@ class RefreshReplay(ArenaModel):
 
 
 class DungeonExitReplay(DailySweep):
-    def __init__(self, stuck=False, reward_point=(640, 680), ignore_first=True):
+    def __init__(self, stuck=False, reward_point=(640, 550), ignore_first=True):
         super().__init__()
         self.state = "reward"
         self.clock = 0
@@ -123,7 +123,7 @@ class ModalConfirmationTests(unittest.TestCase):
         model = DungeonExitReplay()
         model.leave_dialog()
         self.assertEqual(model.state, "list")
-        self.assertEqual(model.clicks, [(640, 680), (640, 680), (1151, 71), (1235, 36), (1235, 36)])
+        self.assertEqual(model.clicks, [(640, 550), (640, 550), (1151, 71), (1235, 36), (1235, 36)])
 
     def test_dungeon_leaves_preparation_when_free_attempts_are_exhausted(self):
         model = DungeonExitReplay()

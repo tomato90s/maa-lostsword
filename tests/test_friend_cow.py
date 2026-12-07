@@ -2,6 +2,7 @@ import sys
 import re
 import types
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -28,6 +29,34 @@ class FriendPointsTest(unittest.TestCase):
         action.click = lambda *args: clicks.append(args[:2])
         action.open_menu("召唤")
         self.assertEqual(clicks, [(1040,198), (1040,198)])
+
+    def test_open_menu_waits_for_slide_animation_instead_of_toggling_shut(self):
+        action = seasonal.SeasonalScreen()
+        clicks = []
+        clock = [0.0]
+        menu_ready_at = [0.9]
+        menu_closed = [False]
+        action.home = action.capture = action.log = lambda *args: None
+        action.node = lambda name: True
+        def pause(seconds=.4):
+            clock[0] += seconds
+        def click(x, y, delay=.5):
+            clicks.append((x, y))
+            clock[0] += 0.4  # Fast-mode shortened click pause
+            if (x, y) == (1236, 36) and len([c for c in clicks if c == (1236, 36)]) >= 2:
+                menu_closed[0] = True
+            elif (x, y) == (1040, 198):
+                menu_closed[0] = True
+        def find(pattern, roi):
+            if "游戏专属编号" in pattern:
+                if menu_closed[0] or not clicks or clock[0] < menu_ready_at[0]:
+                    return None
+                return True
+            return NS(box=NS(x=1000, w=80, y=220))
+        action.pause, action.click, action.find = pause, click, find
+        with unittest.mock.patch("agent.seasonal_actions.time.monotonic", lambda: clock[0]):
+            action.open_menu("召唤")
+        self.assertEqual(clicks, [(1236, 36), (1040, 198)])
 
     def test_reads_live_counters(self):
         self.assertEqual(seasonal.friend_points("今日已赠送友情点数15/30 今日已领取友情点数4/30"), (15, 4))

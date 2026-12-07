@@ -8,6 +8,8 @@ from maa.custom_action import CustomAction
 from maa.define import Rect
 from maa.pipeline import JOCR
 
+from agent import speed_mode
+
 
 def action_param(node):
     action = (node or {}).get("action", {})
@@ -141,7 +143,7 @@ class DailySweep(CustomAction):
 
     def pause(self, seconds=.6):
         self.check()
-        time.sleep(seconds)
+        time.sleep(speed_mode.scale_delay(seconds))
         self.check()
 
     def capture(self):
@@ -252,7 +254,7 @@ class DailySweep(CustomAction):
                     continue
                 if reward_clicks >= 3:
                     raise RuntimeError("扫荡奖励弹窗仍未关闭，停止后续副本导航")
-                self.click(640, 680)
+                self.click(640, 550)
                 reward_clicks += 1
             elif self.dialog():
                 settled = 0

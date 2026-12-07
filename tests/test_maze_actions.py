@@ -108,6 +108,31 @@ class MazePreferenceTests(unittest.TestCase):
         self.assertEqual(selected, ["不喝。"])
         self.assertEqual(records[-1]["event"], "well")
 
+    def test_colored_buttons_introduction_advances_before_choices_appear(self):
+        action = MazeDaily()
+        action.allow_other = True
+        phase, clicked, selected, records = ["introduction"], [], [], []
+        body = NS(text="黑暗的空间...有三个不同颜色的按键。")
+        choices = [NS(text="按下红色按键。"), NS(text="按下蓝色按键。"), NS(text="按下黄色按键。")]
+        def find(pattern, roi):
+            rows = [body] if roi == (30,595,1170,55) else (choices if phase[0] == "choices" else [])
+            return next((row for row in rows if re.search(pattern, row.text)), None)
+        def click(*args):
+            clicked.append(args)
+            phase[0] = "choices"
+        action.find = find
+        action.ocr = lambda *args: []
+        action.dialogue_continue = lambda: True
+        action.click, action.click_row = click, lambda row, delay: selected.append(row.text)
+        action.journal = lambda **record: records.append(record)
+        action.log = lambda *args: None
+        action.advance_story()
+        self.assertEqual(clicked, [(640, 625, 1.2)])
+        self.assertEqual((selected, records), ([], []))
+        action.advance_story()
+        self.assertEqual(selected, ["按下蓝色按键。"])
+        self.assertEqual(records[-1]["event"], "colored_buttons")
+
     def test_well_text_without_choices_or_continue_marker_stops(self):
         action = MazeDaily()
         body = NS(text="迷宫探索中发现了水井。")

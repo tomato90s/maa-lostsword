@@ -17,6 +17,7 @@ from agent import village_actions
 from agent import maid_cafe_actions
 from agent import slime_race_actions
 from agent import maze_actions
+from agent import speed_mode
 from agent import my_reco
 
 
@@ -36,7 +37,8 @@ def main():
                          **crash_recovery.ACTIONS, **daily_actions.ACTIONS,
                          **seasonal_actions.ACTIONS, **shop_actions.ACTIONS,
                          **village_actions.ACTIONS, **maid_cafe_actions.ACTIONS,
-                         **slime_race_actions.ACTIONS, **maze_actions.ACTIONS}.items():
+                         **slime_race_actions.ACTIONS, **maze_actions.ACTIONS,
+                         **speed_mode.ACTIONS}.items():
         AgentServer.register_custom_action(name, action)
     for name, recognition in crash_recovery.RECOGNITIONS.items():
         AgentServer.register_custom_recognition(name, recognition)

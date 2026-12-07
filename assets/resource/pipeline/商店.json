@@ -3663,7 +3663,30 @@
         "next": [],
         "on_error": ["LocalTaskFailed"]
     },
+    "Local_ShopModePolicy": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "NodeOverride",
+                "custom_action_param": {
+                    "mode": "game"
+                }
+            }
+        }
+    },
+    "Local_ShopDiamondPolicy": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "NodeOverride",
+                "custom_action_param": {
+                    "allow_diamond": false
+                }
+            }
+        }
+    },
     "Local_ShopScrollCategories": {
+        "max_hit": 6,
         "recognition": {"type": "OCR", "param": {"expected": ["^商店$"], "roi": [65, 12, 100, 55]}},
         "action": {"type": "Custom", "param": {"custom_action": "LocalShopCategoryScroll"}},
         "next": [],

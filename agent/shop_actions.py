@@ -8,6 +8,7 @@ from pathlib import Path
 
 from maa.pipeline import JTemplateMatch
 from agent.daily_actions import ScreenAction, SHOP_EXCHANGE_CATEGORIES
+from agent.local_actions import action_param
 
 
 CURRENCY_IMAGES = {
@@ -34,14 +35,15 @@ PRODUCTS = {
 TOKEN_BALANCE = (825, 12, 110, 44)
 EXCHANGE_BALANCE = (1110, 12, 95, 44)
 EVENT_BALANCE = (980, 12, 90, 44)
-PUMPKIN_RIGHT_BALANCE = (1114, 18, 87, 30)
+EVENT_RIGHT_BALANCE = (1114, 18, 87, 30)
+PUMPKIN_RIGHT_BALANCE = EVENT_RIGHT_BALANCE
 CATEGORY_BALANCES = {
     "消耗品": ((TOKEN_BALANCE,), "local_shop_top_token.png", "信物"),
     "突袭": ((EXCHANGE_BALANCE,), "local_shop_top_raid.png", "突袭"),
     "公会": ((EXCHANGE_BALANCE,), "local_shop_top_guild.png", "公会"),
     "竞技场": ((EXCHANGE_BALANCE,), "local_shop_top_arena.png", "竞技"),
-    "南瓜币": ((EVENT_BALANCE, PUMPKIN_RIGHT_BALANCE), "local_shop_top_pumpkin.png", "南瓜"),
-    "驯鹿币": ((EVENT_BALANCE,), "local_shop_top_reindeer.png", "驯鹿"),
+    "南瓜币": ((EVENT_BALANCE, EVENT_RIGHT_BALANCE), "local_shop_top_pumpkin.png", "南瓜"),
+    "驯鹿币": ((EVENT_BALANCE, EVENT_RIGHT_BALANCE), "local_shop_top_reindeer.png", "驯鹿"),
 }
 
 
@@ -67,11 +69,13 @@ def product_allowed(category, name, currency):
     return clean(name) in {clean(item) for item in PRODUCTS.get(category, {}).get(currency, ())}
 
 
-def totals(items):
+def totals(items, *, allow_diamond=False):
     result = defaultdict(int)
     for item in items:
         if item["selected"] and item["quantity"]:
-            if item["currency"] in ("钻石", "unknown") or item["price"] is None:
+            if item["currency"] == "unknown" or item["price"] is None:
+                raise RuntimeError("勾选商品存在无法识别的价格，不购买")
+            if item["currency"] == "钻石" and not allow_diamond:
                 raise RuntimeError("勾选商品存在钻石或无法识别的价格，不购买")
             result[item["currency"]] += item["price"]
     return dict(result)
@@ -97,13 +101,41 @@ class ShopBatch(ScreenAction):
     def popup(self):
         return self.find(r"^批量购买$", (530, 60, 220, 55)) and self.find(r"总购买金额", (670, 535, 170, 45))
 
+    def selection_mode(self):
+        get_node = getattr(getattr(self, "context", None), "get_node_data", None)
+        if callable(get_node):
+            mode = action_param(get_node("Local_ShopModePolicy")).get("mode")
+            if mode in ("game", "preset"):
+                return mode
+        mode = self.param.get("mode") if isinstance(getattr(self, "param", None), dict) else None
+        return mode if mode in ("game", "preset") else "game"
+
+    def allow_diamond(self):
+        get_node = getattr(getattr(self, "context", None), "get_node_data", None)
+        if callable(get_node):
+            value = action_param(get_node("Local_ShopDiamondPolicy")).get("allow_diamond")
+            if isinstance(value, bool):
+                return value
+        value = self.param.get("allow_diamond") if isinstance(getattr(self, "param", None), dict) else None
+        return bool(value)
+
+    def empty_batch_notice(self):
+        row = self.find(r"暂无可批量购买的商品", (420, 280, 440, 140))
+        return bool(row and "暂无可批量购买" in getattr(row, "text", ""))
+
     def open_batch(self):
         until = time.monotonic() + 10
         clicks, retry_after = 0, 0
         while time.monotonic() < until:
             self.capture()
             if self.popup():
-                return
+                return True
+            if self.empty_batch_notice():
+                confirm = self.find(r"^确认$|^确定$", (480, 420, 320, 95))
+                if confirm:
+                    self.click_row(confirm, .6)
+                self.log("暂无可批量购买的商品，跳过当前分类")
+                return False
             button = self.find(r"^批量购买$", (95, 640, 185, 65))
             shop = self.find(r"^商店$", (45, 10, 120, 55))
             if button and shop and clicks < 2 and time.monotonic() >= retry_after:
@@ -203,7 +235,7 @@ class ShopBatch(ScreenAction):
             self.scroll()
         raise RuntimeError("未确认批量商品列表底部，不购买")
 
-    def summary(self):
+    def summary(self, allow_diamond=False):
         icons = []
         summary_images = {**CURRENCY_IMAGES, "金币": "local_shop_total_gold.png", "信物": "local_shop_total_token.png", "突袭币": "local_shop_total_raid.png", "公会币": "local_shop_total_guild.png", "竞技场币": "local_shop_total_arena.png", "南瓜币": "local_shop_total_pumpkin.png", "驯鹿币": "local_shop_total_reindeer.png"}
         for currency, image in summary_images.items():
@@ -219,7 +251,7 @@ class ShopBatch(ScreenAction):
             # The next amount can start immediately after a narrow token icon.
             # A fixed 30px offset clipped the leading digits of 11,400,000.
             start = end
-        if values.get("钻石", 0):
+        if values.get("钻石", 0) and not allow_diamond:
             raise RuntimeError("结算包含钻石，不购买")
         return {name: value for name, value in values.items() if value}
 
@@ -410,15 +442,18 @@ class ShopBatch(ScreenAction):
         button = self.find(r"^批量购买$", (95, 640, 185, 65))
         if not button:
             raise RuntimeError("未能重新核对商品剩余上限")
-        self.open_batch()
-        # Reopening restores the game's default selections (for example time
-        # scrolls). Restore our approved selection before comparing the exact
-        # quantities, stock limits, prices and totals to the pending receipt.
-        items = self.walk(configure=True)
+        if self.open_batch() is False:
+            raise RuntimeError("未能重新核对商品剩余上限")
+        allow_diamond = self.allow_diamond()
+        # In preset mode, restore our approved selection before comparing to
+        # the pending receipt; in game mode, keep the game's own checkmarks.
+        items = self.walk(configure=self.selection_mode() == "preset")
         fields = ("name", "currency", "quantity", "maximum", "price")
         signature = lambda rows: sorted(tuple(item[key] for key in fields) for item in rows if item["selected"] and item["quantity"])
+        actual_summary = self.summary(allow_diamond=allow_diamond) if allow_diamond else self.summary()
         if (signature(items) != signature(previous["items"])
-                or totals(items) != previous["cost"] or self.summary() != previous["cost"]):
+                or totals(items, allow_diamond=allow_diamond) != previous["cost"]
+                or actual_summary != previous["cost"]):
             raise RuntimeError("商品剩余数量或总价已变化，保留未知状态，不重新购买")
         self.ledger({**{key: value for key, value in previous.items() if key not in ("time", "category")},
                      "status": "not_applied", "attempt": previous.get("attempt", 1),
@@ -448,10 +483,13 @@ class ShopBatch(ScreenAction):
             before = self.wallet()
             self.open_category()
             before["分类代币"] = self.category_balance()
-        self.open_batch()
-        items = self.walk(configure=not self.param.get("inspect_only", False))
-        expected = totals(items)
-        actual = self.summary()
+        if self.open_batch() is False:
+            return True
+        allow_diamond = self.allow_diamond()
+        use_preset = self.selection_mode() == "preset"
+        items = self.walk(configure=use_preset and not self.param.get("inspect_only", False))
+        expected = totals(items, allow_diamond=allow_diamond)
+        actual = self.summary(allow_diamond=allow_diamond) if allow_diamond else self.summary()
         if expected != actual:
             raise RuntimeError(f"逐项金额与游戏总价不一致：{expected} / {actual}，不购买")
         self.log("已核对总价：" + json.dumps(actual, ensure_ascii=False))
@@ -466,8 +504,12 @@ class ShopBatch(ScreenAction):
         confirm = self.find(r"^批量购买$", (480, 600, 325, 65))
         if not confirm:
             raise RuntimeError("未确认批量购买按钮")
-        token_cost = sum(value for currency, value in expected.items() if currency != "金币")
-        if expected.get("金币", 0) > before["金币"] or token_cost > before["分类代币"]:
+        gold_cost = expected.get("金币", 0)
+        diamond_cost = expected.get("钻石", 0)
+        token_cost = sum(value for currency, value in expected.items() if currency not in ("金币", "钻石"))
+        if (gold_cost > before["金币"]
+                or diamond_cost > before["钻石"]
+                or token_cost > before["分类代币"]):
             self.log("余额不足以兑换所选整批商品，本次跳过，不追加资源")
             self.click(1143, 85)
             return True
@@ -493,12 +535,12 @@ class ShopBatch(ScreenAction):
                     self.click(1143, 85)
                 after_tokens = self.category_balance()
                 after = self.wallet()
-                if (after["金币"] != before["金币"] - expected.get("金币", 0)
-                        or after["钻石"] != before["钻石"]
+                if (after["金币"] != before["金币"] - gold_cost
+                        or after["钻石"] != before["钻石"] - diamond_cost
                         or after_tokens != before["分类代币"] - token_cost):
                     raise RuntimeError("已看到购买奖励，但余额变化与总价不一致，不再次购买")
                 self.ledger({"status": "confirmed", "before": before, "after": {**after, "分类代币": after_tokens}, "cost": expected, "items": selected})
-                self.log("购买奖励、实际扣款和钻石未变均已确认")
+                self.log("购买奖励和实际扣款均已确认" if diamond_cost else "购买奖励、实际扣款和钻石未变均已确认")
                 self.open_category()
                 return True
             self.pause(.5)

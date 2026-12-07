@@ -218,6 +218,7 @@ class ShopReceiptTests(unittest.TestCase):
         model.walk = lambda configure=False: ShopBatch.walk(model, configure)
         model.summary = lambda: totals(model.items)
         model.param["reconcile_only"] = True
+        model.param["mode"] = "preset"
         self.assertTrue(self.run_model(model))
         self.assertEqual(toggles, ["时间卷轴"])
         self.assertEqual((model.commits, model.records[-1]["status"]), (0, "not_applied"))
@@ -274,6 +275,69 @@ class ShopReceiptTests(unittest.TestCase):
             self.assertEqual(node["action"]["param"]["custom_action"], "LocalShopBatch")
             self.assertEqual(node["action"]["param"]["custom_action_param"]["category"], category)
             self.assertEqual(node["next"], [])
+
+    def test_game_mode_is_default_and_buys_custom_in_game_selections_without_toggling(self):
+        model = Replay()
+        model.category = "竞技场"
+        model.param = {"category": "竞技场"}
+        model.items = [
+            dict(name="竞技场补给箱", currency="竞技场币", selected=True, quantity=5, maximum=5, price=250, y=178),
+            dict(name="除夕之钟", currency="竞技场币", selected=True, quantity=3, maximum=3, price=2400, y=266),
+        ]
+        model.wallet = lambda: {"金币": 10000, "钻石": 1000}
+        model.category_balance = lambda: 5000 - (2650 if model.commits else 0)
+        model.summary = lambda allow_diamond=False: {"竞技场币": 2650}
+        toggles = []
+        model.click = lambda x, y, delay=.5: toggles.append((x, y)) if x in (151, 1120) else None
+        model.scroll = lambda top=False: None
+        model.rows = lambda: copy.deepcopy(model.items)
+        model.walk = lambda configure=False: ShopBatch.walk(model, configure)
+        self.assertTrue(self.run_model(model))
+        self.assertEqual((model.commits, toggles), (1, []))
+        self.assertEqual(model.records[-1]["status"], "confirmed")
+        self.assertEqual(model.records[-1]["cost"], {"竞技场币": 2650})
+
+    def test_diamond_items_require_explicit_opt_in_and_verify_exact_deduction(self):
+        diamond_item = dict(name="褪色的宝石自选箱", currency="钻石", selected=True, quantity=2, maximum=2, price=400)
+        blocked = Replay()
+        blocked.items = [copy.deepcopy(diamond_item)]
+        with self.assertRaisesRegex(RuntimeError, "钻石"):
+            self.run_model(blocked)
+        self.assertEqual(blocked.commits, 0)
+
+        allowed = Replay()
+        allowed.param["allow_diamond"] = True
+        allowed.items = [copy.deepcopy(diamond_item),
+                         dict(name="金币券", currency="信物", selected=True, quantity=1, maximum=1, price=20)]
+        allowed.wallet = lambda: {"金币": 10000, "钻石": 1000 - (400 if allowed.commits else 0)}
+        allowed.category_balance = lambda: 1000 - (20 if allowed.commits else 0)
+        allowed.summary = lambda allow_diamond=False: {"钻石": 400, "信物": 20}
+        self.assertTrue(self.run_model(allowed))
+        self.assertEqual(allowed.commits, 1)
+        self.assertEqual(allowed.records[-1]["status"], "confirmed")
+
+    def test_empty_batch_notice_is_dismissed_and_skipped_cleanly(self):
+        model = ShopBatch()
+        model.capture = lambda: None
+        model.popup = lambda: False
+        model.log = lambda message: None
+        model.find = lambda pattern, roi=None: (
+            NS(text="暂无可批量购买的商品。") if "暂无可批量购买" in pattern
+            else (NS(text="确认") if "确认" in pattern else None))
+        clicks = []
+        model.click_row = lambda row, delay=.5: clicks.append(row.text)
+        self.assertIs(model.open_batch(), False)
+        self.assertEqual(clicks, ["确认"])
+
+    def test_shop_mode_and_diamond_options_default_safely_and_override_disjoint_nodes(self):
+        task = json.loads((ROOT / "assets/resource/tasks/daily/shop_task.json").read_text("utf-8"))
+        self.assertEqual(task["option"]["Local_ShopMode"]["default_case"], "按游戏设定")
+        self.assertEqual(task["option"]["Local_ShopAllowDiamond"]["default_case"], "关闭")
+        mode_nodes = set(task["option"]["Local_ShopMode"]["cases"][0]["pipeline_override"])
+        diamond_nodes = set(task["option"]["Local_ShopAllowDiamond"]["cases"][0]["pipeline_override"])
+        self.assertEqual(mode_nodes, {"Local_ShopModePolicy"})
+        self.assertEqual(diamond_nodes, {"Local_ShopDiamondPolicy"})
+        self.assertTrue(mode_nodes.isdisjoint(diamond_nodes))
 
 
 if __name__ == "__main__":
