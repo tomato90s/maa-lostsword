@@ -85,6 +85,15 @@ class DailySweep(CustomAction):
                 self.set_checkbox(360, 580, True)
             self.scroll(top=True)
             self.scroll(top=True)
+            # A transient screen dim/toast during uncheck can make the master
+            # checkmark look off for two frames; recheck on the settled frame
+            # before inspecting ticket ratios (still never clicking confirm).
+            self.capture()
+            if checkbox_on(self.image, 132, 580):
+                self.set_checkbox(132, 580, False)
+                if all_free:
+                    self.set_checkbox(360, 580, True)
+                self.scroll(top=True)
             selected = 0
             last_signature = None
             finished = False
@@ -104,8 +113,14 @@ class DailySweep(CustomAction):
                             self.set_checkbox(406, fy, True)
                     labels, ratios = self.read_rows()
                 selected += validate_ratios(labels, ratios)
-                signature = tuple((r.text, r.box.y // 5) for r in labels + ratios)
-                if signature == last_signature:
+                # Ignore 1-char icon noise (e.g. '<', '8', '9') and tolerate
+                # minor post-swipe scroll jitter at the bottom of the list.
+                key_rows = [r for r in labels if len(re.findall(r"[\u4e00-\u9fff]", r.text)) >= 2]
+                signature = [(r.text.replace(" ", ""), r.box.y) for r in key_rows + ratios]
+                if (last_signature is not None
+                        and len(signature) == len(last_signature)
+                        and all(a[0] == b[0] and abs(a[1] - b[1]) <= 12
+                                for a, b in zip(signature, last_signature))):
                     finished = True
                     break
                 last_signature = signature

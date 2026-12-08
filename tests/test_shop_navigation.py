@@ -106,5 +106,73 @@ class ShopNavigationTests(unittest.TestCase):
             else:
                 action.context.override_pipeline.assert_called_once_with({"Local_ShopScrollCategories": {"enabled": False}})
 
+    def test_dropped_exchange_tab_click_after_opening_shop_retries_once(self):
+        action = ShopBatch()
+        action.category = "公会"
+        action.log = Mock()
+        action.select_category = Mock()
+        clicks = []
+        shop_row = NS(text="商店", box=Rect(780, 210, 50, 30))
+        exchange_row = NS(text="交易所", box=Rect(630, 82, 70, 30))
+        action.find = lambda pattern, roi: shop_row if "商店" in pattern else exchange_row
+        action.click_row = lambda row, delay=.5: clicks.append(row.text)
+        def wait_for(predicate, attempts=12, stable=1):
+            if predicate == action.exchange_page:
+                return clicks.count("交易所") >= 2
+            return bool(predicate())
+        action.wait_for = wait_for
+        action.open_category()
+        self.assertEqual(clicks, ["商店", "交易所", "交易所"])
+        action.select_category.assert_called_once()
+
+    def test_walk_tolerates_minor_y_jitter_at_bottom_of_batch_list(self):
+        action = ShopBatch()
+        action.category = "公会"
+        action.log = Mock()
+        action.scroll = Mock()
+        pages = [
+            [{"name": "金币宝箱", "currency": "公会币", "selected": True, "quantity": 1, "maximum": 1, "price": 120, "y": 379},
+             {"name": "领主召唤券：巨石阵", "currency": "公会币", "selected": True, "quantity": 3, "maximum": 3, "price": 360, "y": 467}],
+            [{"name": "金币宝箱", "currency": "公会币", "selected": True, "quantity": 1, "maximum": 1, "price": 120, "y": 378},
+             {"name": "领主召唤券：巨石阵", "currency": "公会币", "selected": True, "quantity": 3, "maximum": 3, "price": 360, "y": 466}],
+            [{"name": "金币宝箱", "currency": "公会币", "selected": True, "quantity": 1, "maximum": 1, "price": 120, "y": 379},
+             {"name": "领主召唤券：巨石阵", "currency": "公会币", "selected": True, "quantity": 3, "maximum": 3, "price": 360, "y": 468}],
+        ]
+        idx = [0]
+        def rows():
+            out = pages[min(idx[0], len(pages) - 1)]
+            idx[0] += 1
+            return out
+        action.rows = rows
+        items = action.walk(configure=False)
+        self.assertEqual(len(items), 2)
+        self.assertEqual(idx[0], 3)
+
+    def test_select_category_recovers_from_soul_tab_without_batch_button(self):
+        action = ShopBatch()
+        action.category = "驯鹿币"
+        action.capture = Mock()
+        action.pause = Mock()
+        action.log = Mock()
+        action.popup = lambda: False
+        state = {"tab": "灵魂"}
+        action.exchange_page = lambda: state["tab"] == "驯鹿币"
+        action.selected_category = lambda: state["tab"]
+        action.category_ready = lambda: state["tab"] == "驯鹿币"
+        reindeer_tab = NS(text="驯鹿币", box=Rect(138, 418, 63, 24))
+        shop_title = NS(text="商店", box=Rect(70, 20, 50, 25))
+        scrolled = []
+        action.swipe = lambda *args: scrolled.append(args)
+        def find(pattern, roi):
+            if "商店" in pattern:
+                return shop_title
+            if "驯鹿币" in pattern:
+                return reindeer_tab if (171, 580, 171, 260) in scrolled else None
+            return None
+        action.find = find
+        action.click_row = lambda row, delay=.5: state.__setitem__("tab", row.text)
+        action.select_category()
+        self.assertEqual(state["tab"], "驯鹿币")
+
 
 if __name__ == "__main__": unittest.main()
