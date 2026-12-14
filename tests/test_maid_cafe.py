@@ -85,7 +85,7 @@ class MaidCafeTests(unittest.TestCase):
     def test_doorstep_missing_player_name_still_steps_into_visible_door(self):
         action = MaidCafe()
         steps, entered = [], [False]
-        action.enter = action.capture = action.log = lambda *args: None
+        action.enter = action.capture = action.log = action.pause = lambda *args: None
         action.village = lambda: True
         action.room = lambda: entered[0]
         action.leave_spawn = lambda: steps.append("leave_spawn")
@@ -107,7 +107,7 @@ class MaidCafeTests(unittest.TestCase):
         moves, entered = [], [False]
         frame = np.full((720, 1280, 3), 100, dtype=np.uint8)
         action.image = frame
-        action.enter = action.capture = action.leave_spawn = action.log = lambda *args: None
+        action.enter = action.capture = action.leave_spawn = action.log = action.pause = lambda *args: None
         action.village = lambda: True
         action.room = lambda: entered[0]
         action.player = lambda: (640, 620)
@@ -118,6 +118,68 @@ class MaidCafeTests(unittest.TestCase):
         self.assertIn(1, moves)
         self.assertIn(-1, moves)
         self.assertTrue(entered[0])
+
+    def test_enter_cafe_room_backs_up_and_reenters_when_bounced_after_step(self):
+        action = MaidCafe()
+        logs, pauses, walks = [], [], []
+        room_state = [False]
+        captures = [0]
+        def capture():
+            captures[0] += 1
+            # First bounce: stepped into door on capture 1 -> capture 2 sees room briefly,
+            # then capture 3 (after .8s pause) shows bounced back outside.
+            if captures[0] == 2:
+                room_state[0] = True
+            elif captures[0] == 3:
+                room_state[0] = False
+            elif captures[0] >= 5:
+                room_state[0] = True
+        action.enter = action.leave_spawn = lambda: None
+        action.capture = capture
+        action.pause = lambda dt=.4: pauses.append(dt)
+        action.log = logs.append
+        action.village = lambda: True
+        action.room = lambda: room_state[0]
+        action.player = lambda: (640, 560)
+        action.match = lambda *args: (596, 97, 126, 165)
+        action.walk = lambda dx, dy, dur: walks.append((dx, dy, dur))
+        action.enter_cafe_room()
+        self.assertTrue(room_state[0])
+        self.assertIn(.8, pauses)
+        self.assertIn("进入女仆店后被弹回村庄，后退一步后重新进店", logs)
+        self.assertIn((0, 1, 180), walks)
+
+    def test_open_cafe_reenters_instead_of_walking_left_to_lobby_when_bounced_outside(self):
+        action = MaidCafe()
+        logs, walks, enters = [], [], [0]
+        in_room = [False]
+        menu_ready = [False]
+        def enter_cafe_room():
+            enters[0] += 1
+            in_room[0] = True
+        def capture():
+            if enters[0] == 1:
+                in_room[0] = False
+            elif enters[0] >= 2:
+                in_room[0] = True
+                menu_ready[0] = True
+        action.enter_cafe_room = enter_cafe_room
+        action.capture = capture
+        action.pause = lambda *args: None
+        action.log = logs.append
+        action.menu = lambda: menu_ready[0]
+        action.find = lambda pattern, roi: None
+        action.player = lambda: (640, 560)
+        action.village = lambda: True
+        action.room = lambda: in_room[0]
+        action.match = lambda template, roi, threshold=.85: (596, 97, 126, 165) if template == "local_maid_cafe_door.png" else None
+        action.walk = lambda dx, dy, dur: walks.append((dx, dy, dur))
+        action.open_cafe()
+        self.assertEqual(enters[0], 2)
+        self.assertTrue(menu_ready[0])
+        self.assertIn("寻找女仆丽塔时已退回村庄大街，重新进入女仆店", logs)
+        self.assertIn((0, 1, 180), walks)
+        self.assertNotIn((-1, 0, 400), walks)
 
     def run_cafe(self, model):
         with patch("agent.maid_cafe_actions.time.monotonic", lambda: model.clock):

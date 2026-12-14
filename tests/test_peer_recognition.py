@@ -31,22 +31,33 @@ class PeerRecognitionTests(unittest.TestCase):
         for value in ("0", "15", "335", "403", "12345"):
             action, calls = self.ticket_reader([value, value])
             self.assertEqual(action.ticket_balance(), int(value))
-            self.assertEqual(calls, [((1140,21,65,25), False), ((1140,21,65,25), True)])
+            self.assertEqual(calls, [((1140,18,65,30), False), ((1140,18,65,30), True)])
             action.capture.assert_not_called()
 
     def test_raid_disagreement_refreshes_without_repeating_the_sweep(self):
-        action, _ = self.ticket_reader(["5", "15", "15", "15"])
+        action, _ = self.ticket_reader(["5", "15", None, None, "15", "15"])
         self.assertEqual(action.ticket_balance(), 15)
         action.capture.assert_called_once()
         action.click.assert_not_called()
 
     def test_raid_persistent_conflict_or_unreadable_value_stops(self):
-        for readings in (["5", "15"]*3, [None, "15"]*3, ["1/3", "15"]*3):
-            action, _ = self.ticket_reader(readings)
+        for pair in (["5", "15"], [None, "15"], ["1/3", "15"]):
+            action, _ = self.ticket_reader(pair * 6)
             with self.assertRaisesRegex(RuntimeError, "门票数量识别不一致"):
                 action.ticket_balance()
             self.assertEqual(action.capture.call_count, 2)
             action.click.assert_not_called()
+
+    def test_raid_fallback_roi_resolves_primary_conflict_without_extra_capture(self):
+        action, calls = self.ticket_reader(["97", "91", "91", "91"])
+        self.assertEqual(action.ticket_balance(), 91)
+        self.assertEqual(calls, [
+            ((1140, 18, 65, 30), False),
+            ((1140, 18, 65, 30), True),
+            ((1140, 21, 65, 25), False),
+            ((1140, 21, 65, 25), True),
+        ])
+        action.capture.assert_not_called()
 
     def test_actual_ticket_spend_still_stops_after_one_submission(self):
         model = RaidReplay()

@@ -83,9 +83,20 @@ class MaidCafe(VillageHunt):
         last_player = None
         last_view = None
         still_frames = 0
+        stepped_door = False
         for _ in range(48):
             self.capture()
             if self.room():
+                if stepped_door:
+                    self.pause(.8)
+                    self.capture()
+                    if self.room():
+                        break
+                    self.log("进入女仆店后被弹回村庄，后退一步后重新进店")
+                    stepped_door = False
+                    if self.village():
+                        self.walk(0, 1, 180)
+                    continue
                 break
             if not self.village():
                 self.pause(.5)
@@ -105,6 +116,7 @@ class MaidCafe(VillageHunt):
                 # of backing down and walking past it.
                 dy = (y+380-anchor[1]) if player else -120
                 self.walk(dx, dy, min(260, max(80, int(max(abs(dx), abs(dy))*1.15))))
+                stepped_door = True
             else:
                 image = getattr(self, "image", None)
                 if image is not None:
@@ -128,39 +140,52 @@ class MaidCafe(VillageHunt):
         for attempt in range(3):
             try:
                 self.enter_cafe_room()
-                break
+                outside_steps = 0
+                for _ in range(25):
+                    self.capture()
+                    if self.menu():
+                        return
+                    order = self.find(r"^点单$", (220, 140, 380, 330))
+                    if order:
+                        self.click_row(order, 1)
+                        continue
+                    rita = self.find(r"^女仆丽塔$", (0, 155, 1260, 220))
+                    player = self.player()
+                    if rita and player:
+                        dx = rita.box.x+rita.box.w/2-player[0]
+                        # The counter blocks walking closer, but Rita's interaction
+                        # button is already available from roughly 200 pixels away.
+                        if abs(dx) <= 260:
+                            bubble = self.match("local_maid_cafe_interact.png", (740, 565, 100, 90))
+                            if bubble:
+                                x, y, w, h = bubble
+                                self.click(x+w/2, y+h/2, .8)
+                                continue
+                            self.walk(0, -1, 100)
+                        else:
+                            self.walk(dx, 0, min(400, max(80, int(abs(dx)*1.2))))
+                    elif self.village():
+                        if self.room():
+                            outside_steps = 0
+                            self.walk(-1, 0, 400)
+                        else:
+                            door_visible = bool(self.match("local_maid_cafe_door.png", (0, 70, 1280, 390), .76))
+                            if door_visible or outside_steps >= 1:
+                                self.log("寻找女仆丽塔时已退回村庄大街，重新进入女仆店")
+                                if self.village():
+                                    self.walk(0, 1, 180)
+                                break
+                            outside_steps += 1
+                            self.walk(-1, 0, 400)
+                    else:
+                        if not self.village() and self.node("HomeFlagCloseReturnMain"):
+                            raise LobbyBounce("寻找女仆丽塔时回到大厅")
+                        self.pause(.5)
             except LobbyBounce:
                 self.trace_navigation()
                 if attempt == 2:
                     raise
                 self.log("进村寻店时回到大厅，重新进入并先离开出生光圈")
-        for _ in range(25):
-            self.capture()
-            if self.menu():
-                return
-            order = self.find(r"^点单$", (220, 140, 380, 330))
-            if order:
-                self.click_row(order, 1)
-                continue
-            rita = self.find(r"^女仆丽塔$", (0, 155, 1260, 220))
-            player = self.player()
-            if rita and player:
-                dx = rita.box.x+rita.box.w/2-player[0]
-                # The counter blocks walking closer, but Rita's interaction
-                # button is already available from roughly 200 pixels away.
-                if abs(dx) <= 260:
-                    bubble = self.match("local_maid_cafe_interact.png", (740, 565, 100, 90))
-                    if bubble:
-                        x, y, w, h = bubble
-                        self.click(x+w/2, y+h/2, .8)
-                        continue
-                    self.walk(0, -1, 100)
-                else:
-                    self.walk(dx, 0, min(400, max(80, int(abs(dx)*1.2))))
-            elif self.village():
-                self.walk(-1, 0, 400)
-            else:
-                self.pause(.5)
         raise RuntimeError("没有确认女仆丽塔的点单菜单")
 
     def count(self, food):
