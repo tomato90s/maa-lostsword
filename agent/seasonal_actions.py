@@ -355,18 +355,21 @@ class RaidSweep(SeasonalScreen):
         self.click(650, 664, 1)
         return True
 
+    TICKET_ROIS = ((1140, 18, 65, 30), (1140, 21, 65, 25))
+
     def ticket_balance(self):
-        # Extra vertical padding made detection drop the leading 1 from 15.
-        # Preserve the full numeric width and cross-check both OCR modes.
         readings = []
         for attempt in range(3):
-            values = []
-            for only_rec in (False, True):
-                rows = self.ocr(r".+", (1140, 21, 65, 25), only_rec=only_rec)
-                values.append(unsigned_number(rows[0].text) if len(rows) == 1 else None)
-            readings.append(values)
-            if values[0] is not None and values[0] == values[1]:
-                return values[0]
+            attempt_readings = []
+            for roi in self.TICKET_ROIS:
+                values = []
+                for only_rec in (False, True):
+                    rows = self.ocr(r".+", roi, only_rec=only_rec)
+                    values.append(unsigned_number(rows[0].text) if len(rows) == 1 else None)
+                attempt_readings.append(values)
+                if values[0] is not None and values[0] == values[1]:
+                    return values[0]
+            readings.extend(attempt_readings)
             if attempt < 2:
                 self.pause(.4)
                 self.capture()
@@ -906,7 +909,7 @@ class SecretCow(SeasonalScreen):
                 and not self.find(r"^进入(?:\s*[0-3]\s*[/／]\s*3)?$", (1000, 635, 200, 60)))
 
     def wait_battle_start(self):
-        until = time.monotonic() + 15
+        until = time.monotonic() + 30
         while time.monotonic() < until:
             self.capture()
             if self.battle_active():
@@ -1133,13 +1136,33 @@ class SecretCow(SeasonalScreen):
             opened = True
             title = self.title() if self.to_team() else None
             same_floor = title and re.sub(r"\s", "", title.text) == re.sub(r"\s", "", previous.get("floor", ""))
-            if (same_floor and previous.get("entry_cost") == 0 and previous.get("before_free") == 1
-                    and self.free_remaining() == 0 and self.bells() == previous.get("bells")):
-                self.ledger({**{k:v for k,v in previous.items() if k not in ("time","week")},
-                             "submission_time":previous.get("time"), "status":"counter_confirmed", "after_free":0,
-                             "after_bells":previous["bells"], "paid_spent":0,
-                             "reward_verified":False, "recovered":True})
-                self.log("已核对上次最后一次免费额度用完、铃铛未变；不补打，也不补写奖励确认")
+            is_free = previous.get("entry_cost") == 0 and previous.get("before_free") in (1, 2, 3)
+            current_free = self.free_remaining() if (same_floor and is_free) else None
+            current_bells = self.bells() if (same_floor and is_free) else None
+            prev_bells = previous.get("bells")
+            if (same_floor and is_free and current_free is not None
+                    and current_bells is not None and prev_bells is not None
+                    and current_bells >= prev_bells):
+                base = {
+                    **{k: v for k, v in previous.items() if k not in ("time", "week")},
+                    "submission_time": previous.get("time"),
+                    "after_free": current_free,
+                    "after_bells": current_bells,
+                    "paid_spent": 0,
+                    "reward_verified": False,
+                    "recovered": True,
+                }
+                if current_free == previous["before_free"] - 1:
+                    self.ledger({**base, "status": "counter_confirmed"})
+                    if current_free == 0:
+                        self.log("已核对上次最后一次免费额度用完、铃铛未减少；不补打，也不补写奖励确认")
+                    else:
+                        self.log(f"已核对上次免费次数{previous['before_free']}->{current_free}、铃铛未减少；继续检查剩余免费次数")
+                elif current_free == previous["before_free"]:
+                    self.ledger({**base, "status": "cancelled"})
+                    self.log(f"已核对上次免费进入未消耗次数（仍为{current_free}/3）且铃铛未减少，标记上次未生效并继续")
+                else:
+                    raise RuntimeError("上次奶牛副本进入结果尚未核对，不重复进入")
             else:
                 raise RuntimeError("上次奶牛副本进入结果尚未核对，不重复进入")
         if self.use_custom_count:

@@ -2,10 +2,10 @@ import copy
 import re
 import unittest
 from types import SimpleNamespace as NS
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from maa.define import Rect
-from agent.seasonal_actions import SecretCow,cow_attempts
+from agent.seasonal_actions import SecretCow, cow_attempts
 from agent.slime_race_actions import SlimeRace
 
 
@@ -27,11 +27,12 @@ class CowFinnRecoveryTests(unittest.TestCase):
         self.assertEqual(action.last_cow_free,0)
         self.assertEqual(crops,[(990,640,205,50)])
 
-    def pending(self,free=0,bells=190,floor="秘密奶牛副本第16层"):
+    def pending(self, free=0, bells=190, floor="秘密奶牛副本第16层", before_free=1, entry_cost=0):
         action=SecretCow()
         action.param={"use_custom_count":False,"limit":10}
         records=[{"status":"submitted","attempt":"last-free","time":"2026-11-17T14:19:39+08:00",
-                  "week":"2026-W47","before_free":1,"entry_cost":0,"bells":190,"floor":"秘密奶牛副本第16层"}]
+                  "week":"2026-W47","before_free":before_free,"entry_cost":entry_cost,
+                  "bells":190,"floor":"秘密奶牛副本第16层"}]
         original=copy.deepcopy(records[0])
         def ledger(record=None):
             if record is not None:records.append(record)
@@ -56,18 +57,75 @@ class CowFinnRecoveryTests(unittest.TestCase):
         self.assertNotIn("time",records[-1])
         self.assertEqual(cow_attempts(records),1)
 
-    def test_changed_bells_unreadable_or_unchanged_free_count_and_other_floor_cannot_recover(self):
-        for values in ({"bells":189},{"free":None},{"free":1},{"floor":"秘密奶牛副本第15层"}):
+    def test_changed_bells_unreadable_or_increased_free_count_and_other_floor_cannot_recover(self):
+        for values in ({"bells":189},{"free":None},{"free":2},{"floor":"秘密奶牛副本第15层"}):
             action,records,_=self.pending(**values)
             with self.assertRaisesRegex(RuntimeError,"尚未核对"):action.execute()
             self.assertEqual(len(records),1)
 
     def test_nonfinal_or_paid_pending_entry_is_not_inferred_from_zero_free(self):
         for values in ({"before_free":2},{"entry_cost":1}):
-            action,records,_=self.pending()
-            records[0].update(values)
+            action,records,_=self.pending(**values)
             with self.assertRaisesRegex(RuntimeError,"尚未核对"):action.execute()
             self.assertEqual(len(records),1)
+
+    def test_cancelled_when_free_unchanged_and_bells_not_decreased(self):
+        action,records,original=self.pending(free=3,bells=219,before_free=3)
+        records[0]["bells"]=216
+        original["bells"]=216
+        team_calls=[0]
+        def to_team():
+            team_calls[0]+=1
+            return team_calls[0]==1
+        action.to_team=to_team
+        with self.assertRaisesRegex(RuntimeError,"未确认奶牛副本的进入按钮"):
+            action.execute()
+        self.assertEqual(records[0],original)
+        self.assertEqual(records[-1]["status"],"cancelled")
+        self.assertEqual(records[-1]["after_free"],3)
+        self.assertEqual(records[-1]["after_bells"],219)
+        self.assertEqual(records[-1]["paid_spent"],0)
+        self.assertFalse(records[-1]["reward_verified"])
+        self.assertTrue(records[-1]["recovered"])
+        self.assertEqual(records[-1]["submission_time"],original["time"])
+        self.assertNotIn("time",records[-1])
+        self.assertEqual(cow_attempts(records),0)
+
+    def test_counter_confirmed_when_free_decrements_and_bells_not_decreased(self):
+        action,records,original=self.pending(free=2,bells=218,before_free=3)
+        records[0]["bells"]=216
+        original["bells"]=216
+        team_calls=[0]
+        def to_team():
+            team_calls[0]+=1
+            return team_calls[0]==1
+        action.to_team=to_team
+        with self.assertRaisesRegex(RuntimeError,"未确认奶牛副本的进入按钮"):
+            action.execute()
+        self.assertEqual(records[-1]["status"],"counter_confirmed")
+        self.assertEqual(records[-1]["after_free"],2)
+        self.assertEqual(records[-1]["after_bells"],218)
+        self.assertTrue(records[-1]["recovered"])
+        self.assertFalse(records[-1]["reward_verified"])
+
+    def test_bells_decrease_with_unchanged_free_still_raises(self):
+        action,records,_=self.pending(free=3,bells=215,before_free=3)
+        records[0]["bells"]=216
+        with self.assertRaisesRegex(RuntimeError,"尚未核对"):
+            action.execute()
+        self.assertEqual(len(records),1)
+
+    def test_wait_battle_start_succeeds_at_24_seconds(self):
+        action=SecretCow()
+        action.log=lambda *args:None
+        clock=[0.0]
+        def pause(dt):
+            clock[0]+=dt
+        action.pause=pause
+        action.capture=lambda:None
+        action.battle_active=lambda:clock[0]>=24.0
+        with patch("agent.seasonal_actions.time.monotonic",lambda:clock[0]):
+            self.assertTrue(action.wait_battle_start())
 
     def test_finn_must_be_approached_vertically_before_using_the_nearest_npc_button(self):
         action=SlimeRace()

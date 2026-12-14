@@ -87,5 +87,61 @@ class NavigationWaitTests(unittest.TestCase):
         self.assertEqual(action.commits, 2)
         self.assertEqual(action.sold_periods, {"每日": True, "每周": True})
 
+    def test_dungeon_sweep_reclears_master_checkbox_if_still_checked_after_scroll(self):
+        action = DailySweep()
+        action.image = {"master": False, "free": False}
+        calls = []
+        action.open_dialog = action.check_controls = action.capture = action.leave_dialog = lambda: None
+        action.scroll = lambda top=False: calls.append(("scroll", top))
+        def set_checkbox(x, y, wanted):
+            calls.append(("set", x, y, wanted))
+            if (x, y) == (132, 580):
+                # Simulate first False being fooled by a brief dimmed overlay
+                if wanted is False and calls.count(("set", 132, 580, False)) == 1:
+                    action.image["master"] = True
+                else:
+                    action.image["master"] = wanted
+            elif (x, y) == (360, 580):
+                action.image["free"] = wanted
+        action.set_checkbox = set_checkbox
+        action.read_rows = lambda: ([NS(text="每日免费", box=NS(x=460, y=220, w=80, h=20))],
+                                    [NS(text="0/0", box=NS(x=720, y=220, w=40, h=20))])
+        ctx = NS(tasker=NS(stopping=False), get_node_data=lambda name: {"enabled": True})
+        argv = NS(node_name="Local_DungeonSweep", custom_action_param="{}")
+        with patch("agent.local_actions.checkbox_on",
+                   lambda image, x, y: image["master"] if x == 132 else image["free"]):
+            self.assertTrue(action.run(ctx, argv))
+        self.assertEqual(calls.count(("set", 132, 580, False)), 2)
+        self.assertFalse(action.image["master"])
+
+    def test_dungeon_sweep_ignores_icon_noise_and_minor_y_jitter_at_bottom(self):
+        action = DailySweep()
+        action.image = False
+        action.open_dialog = action.check_controls = action.capture = action.leave_dialog = lambda: None
+        action.set_checkbox = lambda *args: None
+        action.scroll = lambda top=False: None
+        pages = [
+            ([NS(text="8", box=NS(x=420, y=296, w=10, h=12)),
+              NS(text="每日免费", box=NS(x=460, y=250, w=80, h=20)),
+              NS(text="火焰属性副本", box=NS(x=142, y=254, w=120, h=20))],
+             [NS(text="0/0", box=NS(x=720, y=250, w=40, h=20))]),
+            ([NS(text="9", box=NS(x=420, y=293, w=10, h=12)),
+              NS(text="<", box=NS(x=630, y=313, w=12, h=12)),
+              NS(text="每日免费", box=NS(x=460, y=251, w=80, h=20)),
+              NS(text="火焰属性副本", box=NS(x=142, y=256, w=120, h=20))],
+             [NS(text="0/0", box=NS(x=720, y=251, w=40, h=20))]),
+        ]
+        idx = [0]
+        def read_rows():
+            out = pages[min(idx[0], len(pages) - 1)]
+            idx[0] += 1
+            return out
+        action.read_rows = read_rows
+        ctx = NS(tasker=NS(stopping=False), get_node_data=lambda name: {"enabled": True})
+        argv = NS(node_name="Local_DungeonSweep", custom_action_param="{}")
+        with patch("agent.local_actions.checkbox_on", lambda *args: False):
+            self.assertTrue(action.run(ctx, argv))
+        self.assertEqual(idx[0], 2)
+
 
 if __name__ == "__main__": unittest.main()

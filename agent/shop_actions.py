@@ -224,7 +224,10 @@ class ShopBatch(ScreenAction):
                     if allowed and item["maximum"] and (not item["selected"] or item["quantity"] != item["maximum"]):
                         raise RuntimeError("商品勾选或最大可购买数量未确认")
             signature = tuple((item["name"], item["currency"], item["y"]) for item in rows)
-            stable = stable + 1 if signature == previous else 0
+            same_page = (previous is not None and len(signature) == len(previous)
+                         and all(a[0] == b[0] and a[1] == b[1] and abs(a[2] - b[2]) <= 8
+                                 for a, b in zip(signature, previous)))
+            stable = stable + 1 if same_page else 0
             previous = signature
             for item in rows:
                 key = (item["name"], item["currency"])
@@ -287,16 +290,31 @@ class ShopBatch(ScreenAction):
         self.click_row(shop, .8)
         if not self.wait_for(lambda: self.find(r"^交易所$", (600, 70, 140, 60)), stable=2):
             raise RuntimeError("点击商店后未确认商店页面")
-        exchange = self.find(r"^交易所$", (600, 70, 140, 60))
-        self.click_row(exchange, .8)
-        if not self.wait_for(self.exchange_page, stable=2):
-            raise RuntimeError("点击交易所后未确认分类页面")
-        self.select_category()
+        for attempt in range(2):
+            exchange = self.find(r"^交易所$", (600, 70, 140, 60))
+            if not exchange:
+                break
+            self.click_row(exchange, .8)
+            if self.wait_for(self.exchange_page, stable=2):
+                self.select_category()
+                return
+            if attempt == 0 and self.find(r"^交易所$", (600, 70, 140, 60)):
+                self.log("点击交易所后仍在商店页，重新点击一次交易所")
+        raise RuntimeError("点击交易所后未确认分类页面")
 
     def exchange_page(self):
         return (self.find(r"^商店$", (45, 10, 120, 55))
                 and self.find(r"^批量购买$", (95, 640, 185, 65))
                 and not self.popup())
+
+    def exchange_sidebar(self):
+        if self.exchange_page():
+            return True
+        if getattr(self, "context", None) is None and "find" not in self.__dict__:
+            return False
+        return bool(self.find(r"^商店$", (45, 10, 120, 55))
+                    and not self.popup()
+                    and self.selected_category() == "灵魂")
 
     def selected_category(self):
         rows = self.ocr(r"^(?:消耗品|突袭|公会|竞技场|灵魂|夏日币|南瓜币|驯鹿币)$", (90, 140, 180, 510))
@@ -339,29 +357,31 @@ class ShopBatch(ScreenAction):
 
     def find_category_tab(self, pattern):
         self.capture()
-        if not self.exchange_page():
+        if not self.exchange_sidebar():
             raise RuntimeError("未确认交易所页面，不滚动分类")
         tab = self.find(pattern, (90, 140, 180, 500))
         if tab:
             return tab
         # Event currencies can be below the visible sidebar. Search from the
-        # top, using fresh coordinates after every navigation-only scroll.
+        # top, letting the elastic bounce settle before reading coordinates.
         self.swipe(171, 220, 171, 580)
+        self.pause(1.0)
         for step in range(6):
             self.capture()
-            if not self.exchange_page():
+            if not self.exchange_sidebar():
                 raise RuntimeError("滚动分类期间离开交易所，停止导航")
             tab = self.find(pattern, (90, 140, 180, 500))
             if tab:
                 return tab
             if step < 5:
                 self.swipe(171, 580, 171, 260)
+                self.pause(1.0)
         return None
 
     def select_category(self):
         for attempt in range(2):
             self.capture()
-            current = self.selected_category() if self.exchange_page() else None
+            current = self.selected_category() if self.exchange_sidebar() else None
             category = self.find("^" + re.escape(self.category) + "$", (90, 140, 180, 510))
             if category is None and current is not None:
                 category = self.find_category_tab("^" + re.escape(self.category) + "$")
