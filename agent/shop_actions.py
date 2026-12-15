@@ -5,7 +5,9 @@ import time
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
+from maa.define import Rect
 from maa.pipeline import JTemplateMatch
 from agent.daily_actions import ScreenAction, SHOP_EXCHANGE_CATEGORIES
 from agent.local_actions import action_param
@@ -284,11 +286,21 @@ class ShopBatch(ScreenAction):
                 "钻石": self.number((850, 655, 105, 42))}
 
     def open_category(self):
-        shop = self.find(r"^商店$", (755, 180, 100, 100))
-        if not shop:
-            raise RuntimeError("未找到大厅菜单中的商店")
-        self.click_row(shop, .8)
-        if not self.wait_for(lambda: self.find(r"^交易所$", (600, 70, 140, 60)), stable=2):
+        for attempt in range(2):
+            shop = self.find(r"^商店$", (755, 180, 100, 100))
+            if not shop:
+                raise RuntimeError("未找到大厅菜单中的商店")
+            box = shop.box
+            icon = SimpleNamespace(
+                text=shop.text,
+                box=Rect(box.x, max(0, box.y - 25), box.w, box.h),
+            )
+            self.click_row(icon, .8)
+            if self.wait_for(lambda: self.find(r"^交易所$", (600, 70, 140, 60)), stable=2):
+                break
+            if attempt == 0 and self.find(r"游戏专属编号", (850, 55, 350, 50)):
+                self.log("点击商店后仍在菜单，重新点击一次商店")
+                continue
             raise RuntimeError("点击商店后未确认商店页面")
         for attempt in range(2):
             exchange = self.find(r"^交易所$", (600, 70, 140, 60))
