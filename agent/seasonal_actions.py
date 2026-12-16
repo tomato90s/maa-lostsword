@@ -620,21 +620,28 @@ class DailyFreeSummon(SeasonalScreen):
         if not ready():
             raise RuntimeError("未确认大厅菜单，无法核对召唤前后钻石")
         value = self.number((850, 655, 105, 42))
-        self.click(1236, 36, .8)
-        if not self.wait_for(lambda: not ready() and self.node("HomeFlagCloseReturnMain")):
-            raise RuntimeError("核对钻石后菜单尚未关闭")
-        return value
+        for _ in range(2):
+            if not ready() and self.node("HomeFlagCloseReturnMain"):
+                return value
+            self.click(1236, 36, .8)
+            if self.wait_for(lambda: not ready() and self.node("HomeFlagCloseReturnMain")):
+                return value
+        raise RuntimeError("核对钻石后菜单尚未关闭")
 
     def select_tab(self, name):
         for step in range(8):
             tab = self.find("^" + name + "$", (35, 90, 190, 600))
             if tab:
-                self.click_row(tab, 1)
-                for _ in range(8):
-                    if self.find("^" + name + "$", (270, 125, 400, 150)):
+                for attempt in range(2):
+                    self.click_row(tab, 1)
+                    if self.wait_for(lambda: self.find("^" + name + "$", (270, 125, 400, 150)),
+                                     attempts=10, stable=2):
                         return
-                    self.pause(.4)
-                    self.capture()
+                    if attempt == 0:
+                        tab = self.find("^" + name + "$", (35, 90, 190, 600))
+                        if not tab:
+                            break
+                        self.log(f"点击召唤分类{name}后尚未切换，重试一次")
                 raise RuntimeError("未确认召唤分类：" + name)
             self.swipe(125, 180, 125, 600) if step < 2 else self.swipe(125, 590, 125, 180)
         raise RuntimeError("没有找到召唤分类：" + name)
@@ -675,6 +682,8 @@ class DailyFreeSummon(SeasonalScreen):
         self.log(f"{name}已确认免费，当前召唤券{tickets}，只提交一次")
         self.click_row(button, .8)
         result_seen = False
+        retried = False
+        unchanged = 0
         until = time.monotonic() + 45
         while time.monotonic() < until:
             self.capture()
@@ -682,28 +691,47 @@ class DailyFreeSummon(SeasonalScreen):
                 raise RuntimeError("召唤出现额外确认框，停止且不确认扣费")
             skip = self.find(r"^[Ss][Kk][Ii][Pp]", (1080, 0, 200, 80))
             if skip:
+                unchanged = 0
                 self.click_row(skip, .8)
                 continue
             if self.find(r"蛋壳", (400, 615, 500, 100)):
+                unchanged = 0
                 self.click(640, 460, .8)
                 continue
             view = self.find(r"^查看全部$", (540, 630, 210, 80))
             if view:
                 result_seen = True
+                unchanged = 0
                 self.click_row(view, .8)
                 continue
             confirm = self.find(r"^确认$", (540, 630, 210, 80))
             if confirm:
                 result_seen = True
+                unchanged = 0
                 self.click_row(confirm, .8)
                 continue
             if self.find("^" + name + "$", (270, 125, 400, 150)):
                 after = self.ticket_balance(name)
                 if after != tickets:
                     raise RuntimeError(name + "召唤券发生变化，停止后续召唤")
-                if result_seen and not self.find(r"^免费$", (740, 655, 150, 45)):
+                still_free = bool(self.find(r"^免费$", (740, 655, 150, 45)))
+                if result_seen and not still_free:
                     self.log(f"{name}免费召唤结果已确认，召唤券保持{after}")
                     return
+                if not result_seen and not retried and still_free:
+                    unchanged += 1
+                    if unchanged >= 6:
+                        retry_btn = self.find(r"^召唤1次$", (735, 615, 170, 45))
+                        if retry_btn and self.find(r"^免费$", (740, 655, 150, 45)) and self.ticket_balance(name) == tickets:
+                            self.log(f"{name}点击免费召唤后页面与券数连续未变，补点一次免费召唤")
+                            self.click_row(retry_btn, .8)
+                            retried = True
+                            unchanged = 0
+                            continue
+                else:
+                    unchanged = 0
+            else:
+                unchanged = 0
             self.pause(.5)
         raise RuntimeError(name + "已提交一次免费召唤，结果未确认，不重复点击")
 
@@ -1238,5 +1266,155 @@ class CowLeave(SecretCow):
         return self.leave_battle()
 
 
+class CardMatch(SeasonalScreen):
+    label = "卡牌配对"
+    timeout = 300
+
+    def page(self):
+        return bool(self.find(r"卡牌配对", (330, 100, 260, 70))
+                    and self.find(r"回合完成奖励", (960, 240, 260, 65)))
+
+    def task_popup(self):
+        return bool(self.find(r"^任务信息$", (540, 50, 200, 60)))
+
+    def tickets(self):
+        return self.number((1110, 15, 95, 40))
+
+    def skip_cost(self):
+        rows = self.ocr(r".+", (700, 230, 250, 50))
+        text = re.sub(r"\s", "", "".join(row.text for row in rows))
+        match = re.search(r"距离自动完成(\d+)次", text)
+        return int(match[1]) if match else None
+
+    def open_card_match(self):
+        self.open_menu("活动")
+        for _ in range(12):
+            if self.find(r"卡牌配对", (0, 175, 225, 500)):
+                break
+            if self.find(r"签到活动|特别活动|任务活动", (0, 50, 225, 650)):
+                break
+            self.pause(.4)
+            self.capture()
+        entry = self.find(r"卡牌配对", (0, 175, 225, 500))
+        if not entry:
+            self.swipe(110, 560, 110, 220)
+            self.pause(.5)
+            self.capture()
+            entry = self.find(r"卡牌配对", (0, 175, 225, 500))
+        if not entry:
+            self.log("活动列表中未找到卡牌配对（可能已结束），正常跳过")
+            return False
+        for attempt in range(2):
+            self.click_row(entry, 1)
+            if self.wait_for(self.page, attempts=10, stable=2):
+                return True
+            if attempt == 0:
+                entry = self.find(r"卡牌配对", (0, 175, 225, 500))
+                if not entry:
+                    break
+        raise RuntimeError("未确认卡牌配对活动页面")
+
+    def claim_tasks(self):
+        button = self.find(r"任务信息", (960, 530, 260, 60))
+        if not button:
+            return 0
+        opened = False
+        for _ in range(2):
+            self.click_row(button, .8)
+            if self.wait_for(self.task_popup, attempts=8, stable=1):
+                opened = True
+                break
+            button = self.find(r"任务信息", (960, 530, 260, 60))
+            if not button:
+                break
+        if not opened:
+            raise RuntimeError("未能打开卡牌配对任务信息弹窗")
+        claimed = 0
+        for _ in range(2):
+            self.capture()
+            claimable = self.find(r"^领取$", (860, 190, 210, 410))
+            if not claimable:
+                break
+            claim_all = self.find(r"^全部领取$", (490, 610, 300, 75))
+            self.click_row(claim_all or claimable, .8)
+            reward_seen = False
+            until = time.monotonic() + 10
+            while time.monotonic() < until:
+                self.capture()
+                if self.close_reward():
+                    reward_seen = True
+                    continue
+                if reward_seen and self.task_popup():
+                    claimed += 1
+                    self.log("已领取卡牌配对任务奖励")
+                    break
+                self.pause(.4)
+            if not reward_seen:
+                break
+        for _ in range(3):
+            self.capture()
+            if not self.task_popup() and self.page():
+                break
+            self.click(1055, 83, .6)
+        if self.task_popup() or not self.page():
+            raise RuntimeError("关闭任务信息弹窗后未返回卡牌配对页面")
+        return claimed
+
+    def skip_all_rounds(self):
+        skips = 0
+        for _ in range(20):
+            self.capture()
+            if self.close_reward():
+                continue
+            if not self.page():
+                raise RuntimeError("卡牌配对页面已变化，停止全部跳过")
+            skip_btn = self.find(r"全部跳过", (290, 635, 240, 60))
+            cost = self.skip_cost()
+            before = self.tickets()
+            if not skip_btn or cost is None or cost <= 0:
+                self.log(f"未检测到可执行的全部跳过（当前券{before}张），正常结束")
+                break
+            if before < cost:
+                self.log(f"当前卡牌配对券{before}张，不足全部跳过所需{cost}张，正常结束")
+                break
+            self.log(f"当前卡牌配对券{before}张，点击全部跳过（消耗{cost}张）")
+            self.click_row(skip_btn, .8)
+            reward_seen = False
+            confirmed = False
+            until = time.monotonic() + 25
+            while time.monotonic() < until:
+                self.capture()
+                cancel = self.find(r"取消", (300, 400, 650, 160))
+                if cancel and self.find(r"确认|确定", (300, 400, 650, 160)):
+                    self.click_row(cancel, .6)
+                    raise RuntimeError("卡牌配对出现额外确认弹窗，已取消并停止")
+                if self.close_reward():
+                    reward_seen = True
+                    self.log("已确认并关闭卡牌配对回合奖励")
+                    continue
+                if reward_seen and self.page():
+                    after = self.tickets()
+                    if after > before:
+                        raise RuntimeError(f"卡牌配对券异常增加{before}->{after}，停止")
+                    if after < before:
+                        skips += 1
+                        self.log(f"已完成第{skips}次全部跳过，票券{before}->{after}")
+                        confirmed = True
+                        break
+                self.pause(.4)
+            if not confirmed:
+                raise RuntimeError("卡牌配对全部跳过结果未确认，不重复点击")
+            self.pause(.4)
+        return skips
+
+    def execute(self):
+        if not self.open_card_match():
+            return True
+        claimed = self.claim_tasks()
+        skips = self.skip_all_rounds()
+        self.log(f"卡牌配对结束：领取任务{claimed}轮，全部跳过{skips}回合")
+        return True
+
+
 ACTIONS.update({"LocalDailyFreeSummon": DailyFreeSummon(), "LocalMailClaim": MailClaim(), "LocalFriendGift": FriendGift(),
-                "LocalSecretCow": SecretCow(), "LocalSecretCowExit": CowLeave()})
+                "LocalSecretCow": SecretCow(), "LocalSecretCowExit": CowLeave(), "LocalCardMatch": CardMatch()})

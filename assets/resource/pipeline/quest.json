@@ -285,6 +285,7 @@
         },
         "post_delay": 2000,
         "next": [
+            "[JumpBack]Quest_RewardPopup",
             "[JumpBack]Quest_DailyTab",
             "[JumpBack]Quest_WeeklyTab",
             "[JumpBack]Quest_EpicTab",

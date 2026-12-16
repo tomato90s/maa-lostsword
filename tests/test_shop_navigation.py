@@ -125,6 +125,40 @@ class ShopNavigationTests(unittest.TestCase):
         self.assertEqual(clicks, ["商店", "交易所", "交易所"])
         action.select_category.assert_called_once()
 
+    def test_dropped_shop_menu_click_targets_icon_and_retries_once(self):
+        action = ShopBatch()
+        action.category = "突袭"
+        action.log = Mock()
+        action.select_category = Mock()
+        clicks = []
+        shop_row = NS(text="商店", box=Rect(789, 221, 34, 18))
+        menu_row = NS(text="游戏专属编号1706134", box=Rect(888, 69, 183, 20))
+        exchange_row = NS(text="交易所", box=Rect(629, 84, 73, 28))
+        def find(pattern, roi):
+            if "商店" in pattern:
+                return shop_row
+            if "游戏专属编号" in pattern:
+                return menu_row if len(clicks) < 2 else None
+            if "交易所" in pattern:
+                return exchange_row if len(clicks) >= 2 else None
+            return None
+        action.find = find
+        action.click_row = lambda row, delay=.5: clicks.append((row.text, row.box.y))
+        def wait_for(predicate, attempts=12, stable=1):
+            if predicate == action.exchange_page:
+                return any(name == "交易所" for name, _ in clicks)
+            return bool(predicate())
+        action.wait_for = wait_for
+        action.open_category()
+        self.assertEqual(clicks, [("商店", 196), ("商店", 196), ("交易所", 84)])
+        action.select_category.assert_called_once()
+
+    def test_quest_menu_click_dismisses_delayed_reward_popup(self):
+        import json
+        from pathlib import Path
+        quest = json.loads((Path(__file__).resolve().parents[1] / "assets/resource/pipeline/quest.json").read_text("utf-8"))
+        self.assertEqual(quest["Quest_MenuClick"]["next"][0], "[JumpBack]Quest_RewardPopup")
+
     def test_walk_tolerates_minor_y_jitter_at_bottom_of_batch_list(self):
         action = ShopBatch()
         action.category = "公会"

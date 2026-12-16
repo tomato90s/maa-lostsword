@@ -1,0 +1,10 @@
+{
+    "task": [{
+        "name": "卡牌配对",
+        "label": "卡牌配对",
+        "entry": "LocalCardMatch_Entry",
+        "group": ["daily"],
+        "default_check": true,
+        "description": "限时活动：打开活动中的卡牌配对，先在任务信息中全部领取任务奖励，再使用已有票券点击全部跳过领取回合奖励（活动结束后自动跳过，不花钻石）。"
+    }]
+}

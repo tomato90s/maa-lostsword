@@ -129,6 +129,27 @@ class DailyTests(unittest.TestCase):
             model.execute()
         self.assertNotIn('confirm', model.events)
 
+    def test_dropped_arena_ready_click_retries_once_after_4_seconds(self):
+        model = ArenaModel(limit=1, tickets=1, free=0)
+        clock = [0.0]
+        normal_click = model.click_row
+        enter_clicks = [0]
+        def pause(seconds=.4):
+            clock[0] += seconds
+        def click_row(item, delay=.5):
+            if item.tag == 'enter':
+                enter_clicks[0] += 1
+                if enter_clicks[0] == 1:
+                    model.events.append('enter')
+                    return  # Simulate swallowed tap on VS fade-in
+            normal_click(item, delay)
+        model.pause = pause
+        model.click_row = click_row
+        with patch('agent.daily_actions.time.monotonic', lambda: clock[0]):
+            self.assertTrue(model.execute())
+        self.assertEqual(enter_clicks[0], 2)
+        self.assertEqual(model.results, 1)
+
     def test_actual_ocr_counter_variants(self):
         for text, expected in [('7./7', 7), ('2./7', 2), ('1/7', 1), ('0 / 7', 0)]:
             self.assertEqual(daily_talk_count(text), expected)
