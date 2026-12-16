@@ -747,6 +747,8 @@ class ArenaDaily(ScreenAction):
         free_used = 0
         pending_battle = False
         entered = False
+        entered_at = None
+        enter_retries = 0
         free_submitted = False
         refresh_at = None
         refresh_errors = 0
@@ -771,6 +773,8 @@ class ArenaDaily(ScreenAction):
             cancel = self.find(r"取消", (380, 450, 260, 100))
             if quote is not None and cancel:
                 state = "cost-dialog"
+                entered_at = None
+                enter_retries = 0
                 if quote > 0 or free_used >= 3:
                     self.click_row(cancel)
                     self.log(f"票券及可用免费机会已用完，本轮已挑战{started}次，正常结束")
@@ -799,11 +803,15 @@ class ArenaDaily(ScreenAction):
                     pending_battle = True
                 self.click(1120, 540, .8)
                 entered = False
+                entered_at = None
+                enter_retries = 0
                 free_submitted = False
                 if last_state != "result":
                     self.log(f"已结算{started}次挑战")
             elif (skip := self.find(r"Skip|SKIP", (1080, 0, 150, 75))):
                 state = "battle"
+                entered_at = None
+                enter_retries = 0
                 if not pending_battle:
                     started += 1
                     pending_battle = True
@@ -812,6 +820,8 @@ class ArenaDaily(ScreenAction):
                 state = "opponents"
                 pending_battle = False
                 entered = False
+                entered_at = None
+                enter_retries = 0
                 free_submitted = False
                 if started >= limit:
                     self.log(f"达到本轮最多{limit}次，正常结束")
@@ -842,8 +852,19 @@ class ArenaDaily(ScreenAction):
                     self.log(f"达到本轮最多{limit}次，正常结束")
                     return True
                 if not entered:
+                    if last_state != "ready":
+                        self.pause(.3)
                     self.click_row(ready)
                     entered = True
+                    entered_at = time.monotonic()
+                elif (enter_retries < 1 and entered_at is not None
+                      and time.monotonic() - entered_at >= 4):
+                    self.log("竞技场点击进入后仍停留在备战页，补点一次进入")
+                    self.click_row(ready)
+                    entered_at = time.monotonic()
+                    enter_retries += 1
+                else:
+                    self.pause(.3)
             else:
                 state = "loading"
                 self.pause(.4)

@@ -75,6 +75,40 @@ class DailySummonTests(unittest.TestCase):
             self.run_model(model)
         self.assertEqual(model.commits, ["领取角色"])
 
+    def test_dropped_free_summon_click_retries_once_when_page_stays_free_and_unchanged(self):
+        model = SummonReplay()
+        original_click = model.click_row
+        char_clicks = [0]
+        def click_row(row, delay=.5):
+            if row.text == "召唤1次" and model.kind == "领取角色":
+                char_clicks[0] += 1
+                if char_clicks[0] == 1:
+                    model.commits.append(model.kind)
+                    return  # Simulate swallowed tap: page stays free with unchanged tickets
+            original_click(row, delay)
+        model.click_row = click_row
+        self.assertTrue(self.run_model(model))
+        self.assertEqual(char_clicks[0], 2)
+        self.assertEqual(model.commits, ["领取角色", "领取角色", "领取宠物"])
+
+    def test_dropped_tab_click_retries_once_and_confirms_stable_header(self):
+        action = DailyFreeSummon()
+        action.pause = lambda *args: None
+        action.capture = lambda: None
+        action.log = lambda *args: None
+        action.swipe = lambda *args: self.fail("Tab is already visible")
+        clicks = [0]
+        def find(pattern, roi=None):
+            if roi == (35, 90, 190, 600):
+                return NS(text="领取角色")
+            if roi == (270, 125, 400, 150) and clicks[0] >= 2:
+                return NS(text="领取角色")
+            return None
+        action.find = find
+        action.click_row = lambda row, delay=.5: clicks.__setitem__(0, clicks[0] + 1)
+        action.select_tab("领取角色")
+        self.assertEqual(clicks[0], 2)
+
     def test_changed_ticket_balance_stops_the_second_category(self):
         model = SummonReplay(spent=True)
         with self.assertRaisesRegex(RuntimeError, "召唤券发生变化"):

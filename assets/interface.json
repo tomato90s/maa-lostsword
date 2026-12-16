@@ -63,6 +63,7 @@
         "resource/tasks/daily/mail_task.json",
         "resource/tasks/daily/bingo_task.json",
         "resource/tasks/daily/roulette_task.json",
+        "resource/tasks/daily/card_match_task.json",
         "resource/tasks/daily/village_task.json",
         "resource/tasks/daily/maid_cafe_task.json",
         "resource/tasks/daily/slime_race_task.json",

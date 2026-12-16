@@ -12,6 +12,11 @@
         "next": ["ReturnMain"],
         "on_error": ["LocalTaskFailed"]
     },
+    "LocalCardMatch_Entry": {
+        "action": {"type": "Custom", "param": {"custom_action": "LocalCardMatch", "custom_action_param": {}}},
+        "next": ["ReturnMain"],
+        "on_error": ["LocalTaskFailed"]
+    },
     "LocalVillage_Entry": {
         "action": {"type": "Custom", "param": {"custom_action": "LocalVillageHunt", "custom_action_param": {"limit": 12, "steps": 40}}},
         "next": ["ReturnMain"],
