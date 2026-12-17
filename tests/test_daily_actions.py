@@ -150,6 +150,32 @@ class DailyTests(unittest.TestCase):
         self.assertEqual(enter_clicks[0], 2)
         self.assertEqual(model.results, 1)
 
+    def test_third_free_confirm_dialog_lag_waits_for_battle_instead_of_exiting_early(self):
+        model = ArenaModel(limit=15, tickets=0, free=3)
+        normal_click = model.click_row
+        lag_frames = [0]
+        def click_row(item, delay=.5):
+            if item.tag == 'confirm' and model.free == 1:
+                model.events.append('confirm')
+                model.free -= 1
+                lag_frames[0] = 2  # Dialog lingers 2 captures after 3rd free confirm
+                return
+            normal_click(item, delay)
+        def capture():
+            if lag_frames[0] > 0:
+                lag_frames[0] -= 1
+                if lag_frames[0] == 0:
+                    model.state = 'battle'
+        model.click_row = click_row
+        model.capture = capture
+        # During the 2 lingering captures, quote is still 0 diamonds (not 50)
+        orig_ocr = model.ocr
+        model.ocr = lambda *a, **kw: [row('消耗0个钻石')] if (model.state == 'quote' and lag_frames[0] > 0) else orig_ocr(*a, **kw)
+        self.assertTrue(model.execute())
+        self.assertEqual(model.results, 3)
+        self.assertEqual(model.events.count('confirm'), 3)
+        self.assertEqual(model.events[-1], 'cancel')
+
     def test_actual_ocr_counter_variants(self):
         for text, expected in [('7./7', 7), ('2./7', 2), ('1/7', 1), ('0 / 7', 0)]:
             self.assertEqual(daily_talk_count(text), expected)

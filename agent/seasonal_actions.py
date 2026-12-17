@@ -113,7 +113,8 @@ class SeasonalScreen(ScreenAction):
         raise RuntimeError("无法确认页面数量，停止当前操作")
 
     def home(self):
-        if self.find(r"VICTORY", (50, 25, 450, 110)):
+        if (self.find(r"VICTORY|DEFEAT", (50, 25, 450, 110))
+                or self.find(r"请点击屏幕", (900, 480, 380, 110))):
             self.click(640, 360, 1)
         result = self.context.run_task("ReturnMain", {
             "HomeFlagCloseReturnMain": {"next": []},
