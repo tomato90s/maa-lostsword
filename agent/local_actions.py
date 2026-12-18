@@ -102,21 +102,29 @@ class DailySweep(CustomAction):
                 if not all_free:
                     for free in [r for r in labels if "每日免费" in r.text]:
                         fy = free.box.y + free.box.h // 2
+                        near_ratios = [r for r in ratios if abs(r.box.y + r.box.h // 2 - fy) < 32]
+                        if near_ratios and all(re.fullmatch(r"0\s*/\s*0", r.text.replace(" ", ""))
+                                               for r in near_ratios):
+                            continue
                         titles = [r for r in labels if r.box.x < 370
                                   and abs(r.box.y + r.box.h // 2 - fy) < 65]
                         names = " ".join(r.text for r in titles)
                         category = ("gold" if re.search(r"金币", names) else
                                     "exp" if re.search(r"经验书", names) else
                                     "stone" if re.search(r"属性", names) else
-                                    "event" if re.search(r"少女的过去|活动", names) else None)
+                                    "event" if (re.search(r"少女的过去|活动", names) or bool(titles)) else None)
                         if self.categories.get(category, False) and not checkbox_on(self.image, 406, fy):
                             self.set_checkbox(406, fy, True)
                     labels, ratios = self.read_rows()
                 selected += validate_ratios(labels, ratios)
-                # Ignore 1-char icon noise (e.g. '<', '8', '9') and tolerate
-                # minor post-swipe scroll jitter at the bottom of the list.
+                # Ignore 1-char icon noise (e.g. '<', '8', '9') and viewport-edge
+                # clipped slivers (y < 185 or y > 530) that flicker during post-swipe
+                # spring bounce, while validate_ratios() still checks every visible row.
                 key_rows = [r for r in labels if len(re.findall(r"[\u4e00-\u9fff]", r.text)) >= 2]
-                signature = [(r.text.replace(" ", ""), r.box.y) for r in key_rows + ratios]
+                interior_keys = [r for r in key_rows if 185 <= r.box.y <= 530]
+                interior_ratios = [r for r in ratios if 185 <= r.box.y <= 530]
+                sig_rows = (interior_keys or key_rows) + (interior_ratios or ratios)
+                signature = [(r.text.replace(" ", ""), r.box.y) for r in sig_rows]
                 if (last_signature is not None
                         and len(signature) == len(last_signature)
                         and all(a[0] == b[0] and abs(a[1] - b[1]) <= 12
@@ -198,7 +206,7 @@ class DailySweep(CustomAction):
         y1, y2 = (220, 510) if top else (510, 220)
         if not self.context.tasker.controller.post_swipe(288, y1, 288, y2, 450).wait().succeeded:
             raise RuntimeError("滑动失败")
-        self.pause()
+        self.pause(1.2 if speed_mode.is_fast() else .6)
         self.capture()
 
     def dialog(self):

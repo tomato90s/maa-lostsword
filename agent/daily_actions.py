@@ -775,7 +775,7 @@ class ArenaDaily(ScreenAction):
                 state = "cost-dialog"
                 entered_at = None
                 enter_retries = 0
-                if quote > 0 or free_used >= 3:
+                if quote > 0 or (free_used >= 3 and not free_submitted):
                     self.click_row(cancel)
                     self.log(f"票券及可用免费机会已用完，本轮已挑战{started}次，正常结束")
                     return True
@@ -787,6 +787,8 @@ class ArenaDaily(ScreenAction):
                     free_submitted = True
                     free_used += 1
                     self.log(f"确认0钻石免费机会（本轮第{free_used}次）")
+                else:
+                    self.pause(.4)
             elif (not free_submitted
                   and self.find(r"门票不足|票券不足|次数不足|今日.*已用完|免费.*已用完|挑战次数.*上限",
                                 (330, 240, 640, 330))):

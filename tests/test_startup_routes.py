@@ -50,6 +50,14 @@ class StartupRouteTests(unittest.TestCase):
         self.assertGreaterEqual(len(names), 5)
         self.assertEqual(len(names), len(set(names)), names)
 
+    def test_return_main_dismisses_battle_result_before_close_x(self):
+        nodes = COMMON["ReturnMain"]["next"]
+        self.assertIn("[JumpBack]LocalBattleResultDismiss", nodes)
+        self.assertLess(nodes.index("[JumpBack]LocalBattleResultDismiss"), nodes.index("[JumpBack]CloseX"))
+        dismiss = COMMON["LocalBattleResultDismiss"]
+        self.assertEqual(dismiss["recognition"]["type"], "OCR")
+        self.assertEqual(dismiss["recognition"]["param"]["expected"], ["请点击屏幕"])
+
 
 if __name__ == "__main__":
     unittest.main()

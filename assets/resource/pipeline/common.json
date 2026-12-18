@@ -233,6 +233,14 @@
         "next": [],
         "on_error": ["LocalTaskFailed"]
     },
+    "LocalBattleResultDismiss": {
+        "desc": "关闭竞技场或战斗的胜利/失败结算页（请点击屏幕）",
+        "recognition": {"type": "OCR", "param": {"expected": ["请点击屏幕"], "roi": [900, 480, 380, 110]}},
+        "action": {"type": "Custom", "param": {"custom_action": "CenterClick"}},
+        "post_delay": 800,
+        "next": [],
+        "on_error": ["LocalTaskFailed"]
+    },
     "ReturnMain": {
         "timeout": 90000,
         "action": {"type": "Custom", "param": {"custom_action": "LocalVillageReturnLobby"}},
@@ -245,6 +253,7 @@
             "[JumpBack]Startup_CloseMaidPopup",
             "[JumpBack]CardReward",
             "[JumpBack]Draw_ViewAll",
+            "[JumpBack]LocalBattleResultDismiss",
             "[JumpBack]CloseX",
             "[JumpBack]Startup_CloseTopRight",
             "[JumpBack]Global_ItemObtained",
