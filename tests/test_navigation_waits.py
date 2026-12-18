@@ -190,7 +190,7 @@ class NavigationWaitTests(unittest.TestCase):
         rows = (
             [NS(text="来自过去的邀请函", box=NS(x=143, y=414, w=159, h=21)),
              NS(text="每日免费", box=NS(x=486, y=408, w=73, h=22))],
-            [NS(text="0/0", box=NS(x=745, y=409, w=36, h=21))],
+            [NS(text="0/3", box=NS(x=745, y=409, w=36, h=21))],
         )
         action.read_rows = lambda: rows
         ctx = NS(tasker=NS(stopping=False),
@@ -199,6 +199,30 @@ class NavigationWaitTests(unittest.TestCase):
         with patch("agent.local_actions.checkbox_on", lambda *args: False):
             self.assertTrue(action.run(ctx, argv))
         self.assertIn((406, 419, True), toggled)
+
+    def test_dungeon_sweep_skips_exhausted_zero_of_zero_free_row_checkbox(self):
+        action = DailySweep()
+        action.image = False
+        action.open_dialog = action.check_controls = action.capture = action.leave_dialog = lambda: None
+        action.scroll = lambda top=False: None
+        toggled = []
+        def set_checkbox(x, y, wanted):
+            toggled.append((x, y, wanted))
+            if x == 406:
+                self.fail("Must not click disabled 0/0 daily-free checkbox")
+        action.set_checkbox = set_checkbox
+        rows = (
+            [NS(text="来自过去的邀请函", box=NS(x=143, y=414, w=159, h=21)),
+             NS(text="每日免费", box=NS(x=486, y=408, w=73, h=22))],
+            [NS(text="0/0", box=NS(x=745, y=409, w=36, h=21))],
+        )
+        action.read_rows = lambda: rows
+        ctx = NS(tasker=NS(stopping=False),
+                 get_node_data=lambda name: {"enabled": name == "Local_Dungeon_event_Policy"})
+        argv = NS(node_name="Local_DungeonSweep", custom_action_param="{}")
+        with patch("agent.local_actions.checkbox_on", lambda *args: False):
+            self.assertTrue(action.run(ctx, argv))
+        self.assertFalse(any(x == 406 for x, _, _ in toggled))
 
 
 if __name__ == "__main__": unittest.main()

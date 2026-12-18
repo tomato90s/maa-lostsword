@@ -102,6 +102,10 @@ class DailySweep(CustomAction):
                 if not all_free:
                     for free in [r for r in labels if "每日免费" in r.text]:
                         fy = free.box.y + free.box.h // 2
+                        near_ratios = [r for r in ratios if abs(r.box.y + r.box.h // 2 - fy) < 32]
+                        if near_ratios and all(re.fullmatch(r"0\s*/\s*0", r.text.replace(" ", ""))
+                                               for r in near_ratios):
+                            continue
                         titles = [r for r in labels if r.box.x < 370
                                   and abs(r.box.y + r.box.h // 2 - fy) < 65]
                         names = " ".join(r.text for r in titles)

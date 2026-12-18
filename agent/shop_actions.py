@@ -161,7 +161,10 @@ class ShopBatch(ScreenAction):
         self.capture()
 
     def number(self, roi, parser=amount):
-        for only_rec in (True, False):
+        # Detect text before recognition-only fallback: wide right-aligned crops
+        # (e.g. the 335px single-currency total bar) make only_rec=True squash
+        # and drop leading digits ("22,000" -> "2,000").
+        for only_rec in (False, True):
             rows = self.ocr(r".+", roi, only_rec=only_rec)
             values = [parser(row.text) for row in rows]
             if len(values) == 1 and values[0] is not None:

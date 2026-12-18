@@ -122,6 +122,26 @@ class ShopReceiptTests(unittest.TestCase):
         self.assertEqual(model.summary(), {"信物": 20, "金币": 11400000})
         self.assertEqual(crops, [(790, 541, 215, 36), (1027, 541, 98, 36)])
 
+    def test_shop_number_detects_before_only_rec_so_wide_total_keeps_leading_digits(self):
+        model = ShopBatch()
+        calls = []
+        def ocr(pattern, roi, only_rec=False):
+            calls.append(only_rec)
+            return [NS(text="2,000" if only_rec else "22,000")]
+        model.ocr = ocr
+        self.assertEqual(model.number((790, 541, 335, 36)), 22000)
+        self.assertEqual(calls, [False])
+
+    def test_shop_number_falls_back_to_only_rec_when_detection_is_empty(self):
+        model = ShopBatch()
+        calls = []
+        def ocr(pattern, roi, only_rec=False):
+            calls.append(only_rec)
+            return [NS(text="0")] if only_rec else []
+        model.ocr = ocr
+        self.assertEqual(model.number((605, 200, 118, 42)), 0)
+        self.assertEqual(calls, [False, True])
+
     def test_premium_or_unknown_selected_currency_cannot_commit(self):
         for currency in ("钻石", "unknown"):
             model = Replay()
