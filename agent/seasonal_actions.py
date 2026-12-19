@@ -461,9 +461,11 @@ class RaidSweep(SeasonalScreen):
                     stable = 0
                     continue
                 decreased = last_free == before_free - 1
-                # A pending write is observed, never resubmitted. Preserve the
-                # existing last-free-entry recovery when the reward was missed.
-                proven = decreased and (reward or (recovering and last_free == 0))
+                # A pending write is observed, never resubmitted. During
+                # recovery an exact free-counter decrement with non-decreasing
+                # tickets proves the prior free sweep completed even if a later
+                # ReturnMain already dismissed the reward modal.
+                proven = decreased and (reward or recovering)
                 stable = stable + 1 if proven else 0
                 if stable >= 2:
                     record = {"status": "counter_confirmed" if recovering else "confirmed",

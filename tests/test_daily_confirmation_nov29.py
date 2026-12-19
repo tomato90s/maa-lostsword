@@ -153,6 +153,32 @@ class Nov29ConfirmationTests(unittest.TestCase):
                 model.close_reward()
         self.assertEqual(model.clicks, [(640, 550)])
 
+    def test_fast_mode_reward_preserves_full_opening_settle_and_single_click(self):
+        from agent import speed_mode
+
+        class FastRewardReplay(RewardReplay):
+            def __init__(self):
+                super().__init__()
+                self.waits = []
+
+            def pause(self, seconds=.4):
+                scaled = speed_mode.scale_delay(seconds)
+                self.waits.append(scaled)
+                self.clock += scaled
+                self.check()
+
+        model = FastRewardReplay()
+        previous = speed_mode.is_fast()
+        try:
+            speed_mode.set_fast(True)
+            with patch("agent.daily_actions.time.monotonic", lambda: model.clock):
+                self.assertTrue(model.close_reward())
+        finally:
+            speed_mode.set_fast(previous)
+        self.assertEqual(model.state, "page")
+        self.assertEqual(model.clicks, [(640, 550)])
+        self.assertEqual(model.waits[0], 1.0)
+
     def test_guild_stage_6_to_7_confirms_without_scanning_activity_feed(self):
         model = GuildReplay()
         with patch("agent.daily_actions.time.monotonic", lambda: model.clock):

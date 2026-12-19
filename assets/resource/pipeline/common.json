@@ -218,7 +218,7 @@
     },
     "LocalVillageOpenMenu": {
         "recognition": {"type": "And", "param": {"all_of": [
-            {"sub_name": "Village_AdventureCaption", "recognition": "OCR", "expected": ["^冒险$"], "roi": [1080, 80, 170, 90]},
+            {"sub_name": "Village_AdventureCaption", "recognition": "OCR", "expected": ["^冒险.{0,1}$"], "roi": [1080, 80, 115, 90]},
             {"recognition": "TemplateMatch", "template": ["local_village_attack.png"], "roi": [1030, 500, 120, 120], "threshold": 0.85}
         ]}},
         "action": {"type": "Click", "param": {"target": [1236, 36, 1, 1]}},
