@@ -181,6 +181,46 @@ class MaidCafeTests(unittest.TestCase):
         self.assertIn((0, 1, 180), walks)
         self.assertNotIn((-1, 0, 400), walks)
 
+    def test_open_cafe_reenter_from_village_skips_lobby_enter(self):
+        action = MaidCafe()
+        lobby_enters, leaves, walks = [0], [0], []
+        phase = ["outside_once"]
+        action.enter = lambda: lobby_enters.__setitem__(0, lobby_enters[0] + 1)
+        action.leave_spawn = lambda: leaves.__setitem__(0, leaves[0] + 1)
+        action.capture = action.pause = action.log = lambda *args: None
+        action.village = lambda: True
+        action.player = lambda: (640, 560)
+        action.find = lambda pattern, roi: None
+        action.menu = lambda: phase[0] == "menu"
+        action.room = lambda: phase[0] in ("entered_first", "menu")
+        def walk(dx, dy, dur):
+            walks.append((dx, dy, dur))
+            if phase[0] == "outside_once":
+                phase[0] = "entered_first"
+            elif phase[0] == "entered_first":
+                phase[0] = "bounced"
+            elif phase[0] == "bounced" and (dx, dy) == (0, 1):
+                phase[0] = "reentering"
+            elif phase[0] == "reentering":
+                phase[0] = "menu"
+        action.match = lambda template, roi, threshold=.85: (
+            (596, 97, 126, 165) if template == "local_maid_cafe_door.png" and phase[0] in ("outside_once", "bounced", "reentering") else None
+        )
+        action.walk = walk
+        # First enter_cafe_room enters from lobby, walks into door -> entered_first;
+        # then open_cafe walks left -> bounced; sees door -> steps back and reenters
+        # WITHOUT calling self.enter() a second time.
+        action.open_cafe()
+        self.assertEqual(lobby_enters[0], 1)
+        self.assertEqual(phase[0], "menu")
+
+    def test_village_adventure_caption_roi_excludes_right_star_icon(self):
+        root = Path(__file__).resolve().parents[1]
+        common = json.loads((root / "assets/resource/pipeline/common.json").read_text("utf-8"))
+        caption = common["LocalVillageOpenMenu"]["recognition"]["param"]["all_of"][0]
+        self.assertEqual(caption["sub_name"], "Village_AdventureCaption")
+        self.assertLessEqual(caption["roi"][0] + caption["roi"][2], 1200)
+
     def run_cafe(self, model):
         with patch("agent.maid_cafe_actions.time.monotonic", lambda: model.clock):
             return model.execute()

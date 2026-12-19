@@ -160,12 +160,15 @@ class ScreenAction(CustomAction):
         # The raid's practice switch is directly behind the old (640, 680)
         # dismissal point. Recheck the opening animation and tap above all
         # bottom controls, then observe the fade-out without clicking again.
-        self.pause(1)
+        # Reward modals ignore taps during their ~1s opening animation even
+        # in fast mode, so preserve a full 1s pre-tap settle and fade window.
+        fast = speed_mode.is_fast()
+        self.pause(2.5 if fast else 1)
         self.capture()
         if self.find(pattern, self.reward_roi):
             self.click(640, 550, 1)
             if not self.wait_for(lambda: not self.find(pattern, self.reward_roi),
-                                 attempts=12, stable=2):
+                                 attempts=20 if fast else 12, stable=2):
                 raise RuntimeError("奖励关闭后仍未消失，停止重复点击并保留当前画面")
         return True
 
