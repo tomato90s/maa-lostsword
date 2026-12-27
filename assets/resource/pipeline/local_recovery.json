@@ -1,6 +1,6 @@
 {
     "LocalCrashRecovery": {
-        "desc": "仅在游戏进程退出时拉起并回到大厅，不重放中断项",
+        "desc": "游戏进程退出或弹出服务器断线重连窗时自动恢复回大厅，不重放中断项",
         "recognition": {
             "type": "Custom",
             "param": {
@@ -18,7 +18,37 @@
         ],
         "on_error": [],
         "focus": {
-            "Node.Action.Starting": "检测到游戏退出，尝试自动恢复"
+            "Node.Action.Starting": "检测到游戏退出或断线，尝试自动恢复"
+        }
+    },
+    "LocalDisconnectRecovery": {
+        "desc": "检测到服务器断线重连弹窗时先等待自动重连，超时则点击重新开始回大厅",
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    380,
+                    260,
+                    520,
+                    180
+                ],
+                "expected": [
+                    "服务器断开连接|尝试重新连接"
+                ]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "LocalDisconnectRecovery"
+            }
+        },
+        "next": [],
+        "on_error": [
+            "LocalTaskFailed"
+        ],
+        "focus": {
+            "Node.Action.Starting": "检测到服务器断开连接，尝试自动重连恢复"
         }
     },
     "LocalTaskFailed": {

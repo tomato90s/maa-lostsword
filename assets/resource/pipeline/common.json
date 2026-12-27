@@ -261,6 +261,7 @@
         "timeout": 90000,
         "action": {"type": "Custom", "param": {"custom_action": "LocalVillageReturnLobby"}},
         "next": [
+            "[JumpBack]LocalDisconnectRecovery",
             "[JumpBack]LocalSlimeRace_CloseSelection",
             "[JumpBack]LocalSlimeRace_CloseResult",
             "[JumpBack]LocalSlimeRace_ReturnVillage",

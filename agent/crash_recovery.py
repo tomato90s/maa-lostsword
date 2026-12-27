@@ -18,6 +18,12 @@ CHECK_COMMAND = (
     "if pidof " + PACKAGE + " >/dev/null 2>&1; "
     "then echo LOSTSWORD_RUNNING; else echo LOSTSWORD_MISSING; fi"
 )
+FATAL_ERROR_RE = r"PRESTO.*FAIL|INITIALIZE.*FAIL|服务器维护|正在维护|请更新游戏|版本.*过低"
+FATAL_ERROR_ROI = [280, 160, 720, 380]
+DISCONNECT_TEXT_RE = r"服务器断开连接|尝试重新连接"
+DISCONNECT_TEXT_ROI = [380, 260, 520, 180]
+DISCONNECT_RESTART_RE = r"重新开始"
+DISCONNECT_RESTART_ROI = [430, 455, 420, 90]
 RECOVERY_SETTINGS = {"enabled": True}
 
 
@@ -53,6 +59,7 @@ class SetRecoveryPolicy(CustomAction):
             return False
         RECOVERY_SETTINGS["enabled"] = enabled
         ACTIONS["LocalCrashRecovery"].restart_count = 0
+        ACTIONS["LocalCrashRecovery"].disconnect_restart_count = 0
         print(f"[自动拉起] 本轮{'开启' if enabled else '关闭'}", flush=True)
         get_node = getattr(context, "get_node_data", None)
         if callable(get_node):
@@ -100,24 +107,109 @@ def game_missing(context):
     return None
 
 
+def _box_center(box):
+    if hasattr(box, "x"):
+        return int(box.x + box.w // 2), int(box.y + box.h // 2)
+    x, y, w, h = box
+    return int(x + w // 2), int(y + h // 2)
+
+
+def check_fatal_error(context, image):
+    if image is None or not callable(getattr(context, "run_recognition_direct", None)):
+        return
+    error = context.run_recognition_direct("OCR", JOCR(
+        expected=[FATAL_ERROR_RE], roi=FATAL_ERROR_ROI), image)
+    if error and error.hit:
+        message = " / ".join(row.text for row in error.filtered_results)
+        raise RuntimeError(f"游戏启动报错 {message}，请处理后重新开始任务")
+
+
+def has_disconnect_dialog(context, image):
+    if image is None or not callable(getattr(context, "run_recognition_direct", None)):
+        return False
+    match = context.run_recognition_direct("OCR", JOCR(
+        expected=[DISCONNECT_TEXT_RE], roi=DISCONNECT_TEXT_ROI), image)
+    return bool(match and match.hit)
+
+
+def find_disconnect_restart_button(context, image):
+    if image is None or not callable(getattr(context, "run_recognition_direct", None)):
+        return None
+    match = context.run_recognition_direct("OCR", JOCR(
+        expected=[DISCONNECT_RESTART_RE], roi=DISCONNECT_RESTART_ROI), image)
+    if not match or not match.hit:
+        return None
+    rows = getattr(match, "filtered_results", None) or []
+    for row in rows:
+        text = getattr(row, "text", "") or ""
+        if "重新开始" in text and "退出" not in text and getattr(row, "box", None) is not None:
+            return _box_center(row.box)
+    box = getattr(match, "box", None)
+    if box is not None and not rows:
+        return _box_center(box)
+    return None
+
+
 class GameMissing(CustomRecognition):
     def analyze(self, context, argv):
         if not RECOVERY_SETTINGS["enabled"]:
             return None
-        if game_missing(context) is True:
+        missing = game_missing(context)
+        if missing is True:
             return CustomRecognition.AnalyzeResult(
                 box=(0, 0, 1, 1), detail={"game_process": "missing"})
+        if missing is False:
+            image = getattr(argv, "image", None)
+            if image is not None:
+                try:
+                    check_fatal_error(context, image)
+                except RuntimeError:
+                    return None
+                if has_disconnect_dialog(context, image):
+                    return CustomRecognition.AnalyzeResult(
+                        box=(0, 0, 1, 1), detail={"game_process": "disconnected"})
         return None
 
 
 class CrashRecovery(CustomAction):
     # One Agent is started for a queue. Share the budget across all its tasks,
     # so a repeatedly crashing client cannot restart once for every queued task.
-    def __init__(self, max_restarts=2, login_timeout=180):
+    def __init__(self, max_restarts=2, login_timeout=180,
+                 max_disconnect_restarts=3, disconnect_grace=15,
+                 disconnect_retry_interval=20):
         super().__init__()
         self.max_restarts = max_restarts
         self.login_timeout = login_timeout
+        self.max_disconnect_restarts = max_disconnect_restarts
+        self.disconnect_grace = disconnect_grace
+        self.disconnect_retry_interval = disconnect_retry_interval
         self.restart_count = 0
+        self.disconnect_restart_count = 0
+
+    def _sleep_interruptible(self, context, seconds):
+        steps = max(1, int(round(seconds / 0.2)))
+        for _ in range(steps):
+            if context.tasker.stopping:
+                return False
+            time.sleep(0.2)
+        return True
+
+    def _click_disconnect_restart(self, context, image):
+        center = find_disconnect_restart_button(context, image)
+        if center is None:
+            return "no_button"
+        if self.disconnect_restart_count >= self.max_disconnect_restarts:
+            print(f"[断线恢复] 本轮已达断线重连上限 {self.max_disconnect_restarts}，停止重试",
+                  flush=True)
+            return "exhausted"
+        if context.tasker.stopping:
+            return "stopped"
+        self.disconnect_restart_count += 1
+        print(f"[断线恢复] 自动重连未恢复，点击重新开始 "
+              f"({self.disconnect_restart_count}/{self.max_disconnect_restarts})", flush=True)
+        if not context.tasker.controller.post_click(center[0], center[1]).wait().succeeded:
+            return "failed"
+        return "clicked"
 
     def run(self, context, argv):
         if not RECOVERY_SETTINGS["enabled"]:
@@ -128,6 +220,56 @@ class CrashRecovery(CustomAction):
             print(f"[闪退恢复] 恢复失败，停止当前任务: {exc}", flush=True)
             success = False
         return success
+
+    def recover_disconnect(self, context, *, require_home=False):
+        if not RECOVERY_SETTINGS["enabled"] or context.tasker.stopping:
+            return False
+        deadline = time.monotonic() + self.login_timeout
+        disconnect_seen_at = None
+        last_click_at = None
+        clicked_restart = False
+        clear_streak = 0
+        while time.monotonic() < deadline:
+            if context.tasker.stopping:
+                return False
+            controller = context.tasker.controller
+            if not controller.post_screencap().wait().succeeded:
+                return False
+            image = controller.cached_image
+            check_fatal_error(context, image)
+            if has_disconnect_dialog(context, image):
+                clear_streak = 0
+                now = time.monotonic()
+                if disconnect_seen_at is None:
+                    disconnect_seen_at = now
+                    print(f"[断线恢复] 检测到服务器断线弹窗，先等待 "
+                          f"{int(self.disconnect_grace)} 秒自动重连", flush=True)
+                ready = (
+                    (now - disconnect_seen_at >= self.disconnect_grace)
+                    if last_click_at is None
+                    else (now - last_click_at >= self.disconnect_retry_interval)
+                )
+                if ready:
+                    outcome = self._click_disconnect_restart(context, image)
+                    if outcome in ("exhausted", "stopped", "failed"):
+                        return False
+                    if outcome == "clicked":
+                        clicked_restart = True
+                        last_click_at = time.monotonic()
+                        disconnect_seen_at = last_click_at
+                        if not self._sleep_interruptible(context, 2.0):
+                            return False
+                        continue
+            else:
+                clear_streak += 1
+                if clicked_restart or require_home:
+                    return self.wait_for_home(context)
+                if clear_streak >= 2:
+                    print("[断线恢复] 断线弹窗已自动恢复，继续当前流程", flush=True)
+                    return True
+            if not self._sleep_interruptible(context, 1.0):
+                return False
+        return False
 
     def recover(self, context):
         if context.tasker.stopping:
@@ -170,6 +312,9 @@ class CrashRecovery(CustomAction):
             "全局-关闭宝藏探索弹框", "全局-关闭菜单",
         )
         last_click = {}
+        disconnect_seen_at = None
+        last_disconnect_click = None
+        saw_disconnect = False
         while time.monotonic() < deadline:
             if context.tasker.stopping:
                 return False
@@ -177,15 +322,38 @@ class CrashRecovery(CustomAction):
             if not controller.post_screencap().wait().succeeded:
                 return False
             image = controller.cached_image
+            check_fatal_error(context, image)
+            if has_disconnect_dialog(context, image):
+                saw_disconnect = True
+                now = time.monotonic()
+                if disconnect_seen_at is None:
+                    disconnect_seen_at = now
+                    print(f"[断线恢复] 检测到服务器断线弹窗，先等待 "
+                          f"{int(self.disconnect_grace)} 秒自动重连", flush=True)
+                ready = (
+                    (now - disconnect_seen_at >= self.disconnect_grace)
+                    if last_disconnect_click is None
+                    else (now - last_disconnect_click >= self.disconnect_retry_interval)
+                )
+                if ready:
+                    outcome = self._click_disconnect_restart(context, image)
+                    if outcome in ("exhausted", "stopped", "failed"):
+                        return False
+                    if outcome == "clicked":
+                        last_disconnect_click = time.monotonic()
+                        disconnect_seen_at = last_disconnect_click
+                        if not self._sleep_interruptible(context, 2.0):
+                            return False
+                        continue
+                if not self._sleep_interruptible(context, 1.0):
+                    return False
+                continue
+            disconnect_seen_at = None
             home = context.run_recognition("HomeFlagCloseReturnMain", image)
             if home and home.hit:
+                if saw_disconnect:
+                    print("[断线恢复] 已恢复连接并回到大厅", flush=True)
                 return True
-            error = context.run_recognition_direct("OCR", JOCR(
-                expected=[r"PRESTO.*FAIL|INITIALIZE.*FAIL|服务器维护|正在维护|请更新游戏|版本.*过低"],
-                roi=[280, 160, 720, 380]), image)
-            if error and error.hit:
-                message = " / ".join(row.text for row in error.filtered_results)
-                raise RuntimeError(f"游戏启动报错 {message}，请处理后重新开始任务")
             now = time.monotonic()
             if now >= next_process_check:
                 missing = game_missing(context)
@@ -207,11 +375,22 @@ class CrashRecovery(CustomAction):
                     last_click[name] = time.monotonic()
                     break
             # Small waits keep manual Stop responsive while the client loads.
-            for _ in range(5):
-                if context.tasker.stopping:
-                    return False
-                time.sleep(.2)
+            if not self._sleep_interruptible(context, 1.0):
+                return False
         return False
+
+
+class DisconnectRecovery(CustomAction):
+    def run(self, context, argv):
+        if not RECOVERY_SETTINGS["enabled"]:
+            print("[断线恢复] 自动恢复已关闭，停止当前任务", flush=True)
+            return False
+        try:
+            return ACTIONS["LocalCrashRecovery"].recover_disconnect(
+                context, require_home=False)
+        except Exception as exc:
+            print(f"[断线恢复] 恢复失败，停止当前任务: {exc}", flush=True)
+            return False
 
 
 class TaskFailed(CustomAction):
@@ -222,5 +401,7 @@ class TaskFailed(CustomAction):
 
 
 RECOGNITIONS = {"LocalGameMissing": GameMissing()}
-ACTIONS = {"LocalCrashRecovery": CrashRecovery(), "LocalTaskFailed": TaskFailed(),
+ACTIONS = {"LocalCrashRecovery": CrashRecovery(),
+           "LocalDisconnectRecovery": DisconnectRecovery(),
+           "LocalTaskFailed": TaskFailed(),
            "LocalSetRecoveryPolicy": SetRecoveryPolicy()}

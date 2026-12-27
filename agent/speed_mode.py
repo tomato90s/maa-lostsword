@@ -16,6 +16,7 @@ _SKIP_PIPELINE_NODES = frozenset({
     "LinkStart",
     "Local_SpeedPolicy",
     "LocalCrashRecovery",
+    "LocalDisconnectRecovery",
     "LocalTaskFailed",
     "LocalGameMissing",
 })

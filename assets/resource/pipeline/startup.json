@@ -74,6 +74,7 @@
         "timeout": 300000,
         "rate_limit": 3000,
         "next": [
+            "[JumpBack]LocalDisconnectRecovery",
             "HomeFlagCloseReturnMain",
             "LinkStart",
             "[JumpBack]LocalVillageGoLobby",
