@@ -91,6 +91,34 @@ class DailySummonTests(unittest.TestCase):
         self.assertEqual(char_clicks[0], 2)
         self.assertEqual(model.commits, ["领取角色", "领取角色", "领取宠物"])
 
+    def test_two_dropped_free_summon_clicks_recover_on_second_retry(self):
+        model = SummonReplay()
+        original_click = model.click_row
+        pet_clicks = [0]
+        def click_row(row, delay=.5):
+            if row.text == "召唤1次" and model.kind == "领取宠物":
+                pet_clicks[0] += 1
+                if pet_clicks[0] <= 2:
+                    model.commits.append(model.kind)
+                    return  # Simulate two swallowed taps while banner stays free
+            original_click(row, delay)
+        model.click_row = click_row
+        self.assertTrue(self.run_model(model))
+        self.assertEqual(pet_clicks[0], 3)
+        self.assertEqual(model.commits, ["领取角色", "领取宠物", "领取宠物", "领取宠物"])
+
+    def test_free_summon_targets_button_center_clear_of_top_badge(self):
+        action = DailyFreeSummon()
+        clicks = []
+        action.click = lambda x, y, delay=.5: clicks.append((x, y))
+        action.click_row = lambda row, delay=.5: clicks.append((row.box[0] + row.box[2] // 2, row.box[1] + row.box[3] // 2))
+        btn = NS(text="召唤1次", box=(775, 633, 70, 24))
+        free = NS(text="免费", box=(792, 667, 36, 20))
+        action._tap_free_button(btn, free, attempt=0)
+        action._tap_free_button(btn, free, attempt=1)
+        action._tap_free_button(btn, free, attempt=2)
+        self.assertEqual(clicks, [(810, 661), (810, 645), (810, 677)])
+
     def test_dropped_tab_click_retries_once_and_confirms_stable_header(self):
         action = DailyFreeSummon()
         action.pause = lambda *args: None

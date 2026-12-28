@@ -799,8 +799,29 @@ class DailyFreeSummon(SeasonalScreen):
         except RuntimeError as exc:
             raise RuntimeError(name + f"召唤券数量无法确认（图标x={box.x}）") from exc
 
+    def _tap_free_button(self, button, free, attempt=0):
+        bbox = getattr(button, "box", None)
+        fbox = getattr(free, "box", None)
+        if bbox is not None and fbox is not None:
+            if not isinstance(bbox, Rect):
+                bbox = Rect(*bbox)
+            if not isinstance(fbox, Rect):
+                fbox = Rect(*fbox)
+            if attempt == 0:
+                cx = (bbox.x + bbox.w // 2 + fbox.x + fbox.w // 2) // 2
+                cy = (bbox.y + bbox.h // 2 + fbox.y + fbox.h // 2) // 2
+                self.click(cx, cy, .8)
+                return
+            if attempt >= 2:
+                self.click_row(free, .8)
+                return
+        self.click_row(button, .8)
+
     def summon(self, name):
         self.select_tab(name)
+        # Brief settle after switching banner tabs so the free button finishes binding.
+        self.pause(.6)
+        self.capture()
         free = self.find(r"^免费$", (740, 655, 150, 45))
         if not free:
             used_node = "Draw_CharacterFreeUsed_Ticket" if name == "领取角色" else "Draw_PetFreeUsed_Ticket"
@@ -815,9 +836,11 @@ class DailyFreeSummon(SeasonalScreen):
         if not button:
             raise RuntimeError("未确认免费单次召唤按钮")
         self.log(f"{name}已确认免费，当前召唤券{tickets}，只提交一次")
-        self.click_row(button, .8)
+        self._tap_free_button(button, free, attempt=0)
+        last_click_at = time.monotonic()
         result_seen = False
-        retried = False
+        retries = 0
+        max_retries = 2
         unchanged = 0
         until = time.monotonic() + 45
         while time.monotonic() < until:
@@ -849,18 +872,20 @@ class DailyFreeSummon(SeasonalScreen):
                 after = self.ticket_balance(name)
                 if after != tickets:
                     raise RuntimeError(name + "召唤券发生变化，停止后续召唤")
-                still_free = bool(self.find(r"^免费$", (740, 655, 150, 45)))
+                still_free = self.find(r"^免费$", (740, 655, 150, 45))
                 if result_seen and not still_free:
                     self.log(f"{name}免费召唤结果已确认，召唤券保持{after}")
                     return
-                if not result_seen and not retried and still_free:
+                if not result_seen and retries < max_retries and still_free:
                     unchanged += 1
-                    if unchanged >= 6:
+                    if unchanged >= 6 and time.monotonic() - last_click_at >= 6.0:
                         retry_btn = self.find(r"^召唤1次$", (735, 615, 170, 45))
-                        if retry_btn and self.find(r"^免费$", (740, 655, 150, 45)) and self.ticket_balance(name) == tickets:
-                            self.log(f"{name}点击免费召唤后页面与券数连续未变，补点一次免费召唤")
-                            self.click_row(retry_btn, .8)
-                            retried = True
+                        retry_free = self.find(r"^免费$", (740, 655, 150, 45))
+                        if retry_btn and retry_free and self.ticket_balance(name) == tickets:
+                            retries += 1
+                            self.log(f"{name}点击免费召唤后页面与券数连续未变，第{retries}次补点免费召唤")
+                            self._tap_free_button(retry_btn, retry_free, attempt=retries)
+                            last_click_at = time.monotonic()
                             unchanged = 0
                             continue
                 else:
