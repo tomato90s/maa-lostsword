@@ -594,6 +594,68 @@ class FavorTalk(ScreenAction):
             last_y = row.box.y
         return titles
 
+    def list_levels(self):
+        levels = []
+        for row in self.ocr(r".+", (155, 151, 60, 560)):
+            clean = re.sub(r"\s", "", row.text)
+            if re.fullmatch(r"\d{1,3}", clean):
+                levels.append((row.box.y + row.box.h // 2, int(clean)))
+        return levels
+
+    def match_list_level(self, candidate, levels):
+        box = getattr(candidate, "box", None)
+        if box is None or not levels:
+            return None
+        target_y = box.y + 20
+        best = min(levels, key=lambda item: abs(item[0] - target_y))
+        return best[1] if abs(best[0] - target_y) <= 32 else None
+
+    def is_max_favor(self):
+        return bool(self.find(r"[Mm][Aa][Xx]", (1120, 175, 115, 45)))
+
+    def detail_level(self):
+        for row in self.ocr(r".+", (725, 145, 95, 75)):
+            clean = re.sub(r"\s", "", row.text)
+            if re.fullmatch(r"\d{1,3}", clean):
+                return int(clean)
+        return None
+
+    def sort_order(self):
+        order = self.param.get("order")
+        if order is None:
+            ctx = getattr(self, "context", None)
+            if callable(getattr(ctx, "get_node_data", None)):
+                order = self.policy("Local_FavorOrderPolicy").get("order")
+        return order if order in ("desc", "asc", "default") else "default"
+
+    def ensure_sort_order(self, order):
+        if order not in ("desc", "asc"):
+            return
+        label = "好感度从高到低" if order == "desc" else "好感度由低到高"
+        for _ in range(2):
+            self.click(440, 90, .6)
+            options = []
+            for _ in range(8):
+                rows = [r for r in self.ocr(r"^好感度$", (660, 60, 140, 110))
+                        if getattr(r, "box", None) is not None]
+                if len(rows) >= 2:
+                    options = sorted(rows, key=lambda r: r.box.y)
+                    break
+                self.pause(.3)
+                self.capture()
+            if len(options) < 2:
+                continue
+            target = options[0] if order == "desc" else options[1]
+            self.click_row(target, .8)
+            closed = self.wait_for(
+                lambda: len(self.ocr(r"^好感度$", (660, 60, 140, 110))) < 2
+                and bool(self.find(r"^好感度$", (430, 68, 120, 44))),
+                attempts=10, stable=1)
+            if closed:
+                self.log(f"已切换排序：{label}")
+                return
+        self.log(f"未能确认切换排序（{label}），按当前列表顺序继续")
+
     def wait_detail_controls(self, name):
         """An affection-level animation can temporarily cover the talk card."""
         until = time.monotonic() + 12
@@ -631,12 +693,16 @@ class FavorTalk(ScreenAction):
             return True
         self.seen = set()
         self.seen_aliases = set()
+        self.confirmed_max_level = None
         pending_candidate = None
+        pending_list_level = None
         completed = 0
         attempted = 0
         unconfirmed = []
         last_bottom = None
         scrolls = 0
+        sort_applied = False
+        order = self.sort_order()
         talk_list_opened = False
         for _ in range(24):
             if self.detail_name() or self.find(r"对话次数", (22, 73, 245, 45)):
@@ -663,6 +729,16 @@ class FavorTalk(ScreenAction):
                     pending_candidate = None
                 if not self.remaining(detail=True):
                     return self.finish_run(completed, attempted, unconfirmed, "今日次数已用完")
+                if self.is_max_favor():
+                    lvl = pending_list_level or self.detail_level()
+                    pending_list_level = None
+                    if lvl and lvl >= 10:
+                        self.confirmed_max_level = lvl
+                    self.log(f"{name}好感度已满（MAX{f'，Lv.{lvl}' if lvl else ''}），跳过")
+                    self.seen.add(name)
+                    self.close_detail()
+                    continue
+                pending_list_level = None
                 already_done = self.find(r"对话完成|已完成|1\s*/\s*1", (735, 575, 235, 90))
                 if name in self.seen or already_done:
                     self.seen.add(name)
@@ -690,19 +766,35 @@ class FavorTalk(ScreenAction):
                 continue
             if not self.find(r"对话次数", (22, 73, 245, 45)):
                 raise RuntimeError("没有进入好感对话列表")
+            if not sort_applied:
+                sort_applied = True
+                if order in ("desc", "asc"):
+                    self.ensure_sort_order(order)
+                    continue
             # The list's counter can stay stale after returning. The detail
             # page and each person's 1/1 state are the authoritative checks.
             candidates = self.list_candidates()
-            available = [r for r in candidates
-                         if character_key(r.text) not in self.seen
-                         and character_key(r.text) not in self.seen_aliases]
+            levels = self.list_levels() if (candidates and self.confirmed_max_level is not None) else []
+            available = []
+            for row in candidates:
+                key = character_key(row.text)
+                if key in self.seen or key in self.seen_aliases:
+                    continue
+                lvl = self.match_list_level(row, levels)
+                if self.confirmed_max_level is not None and lvl is not None and lvl >= self.confirmed_max_level:
+                    self.log(f"{key}列表好感已满（Lv.{lvl}），直接跳过")
+                    self.seen.add(key)
+                    continue
+                available.append((row, lvl))
             if available:
-                pending_candidate = character_key(available[0].text)
-                self.click_row(available[0])
+                chosen, chosen_lvl = available[0]
+                pending_candidate = character_key(chosen.text)
+                pending_list_level = chosen_lvl
+                self.click_row(chosen)
                 self.wait_for(lambda: bool(self.detail_name()), attempts=6)
                 continue
             signature = tuple(character_key(r.text) for r in candidates)
-            if signature == last_bottom or scrolls >= 18:
+            if signature == last_bottom or scrolls >= 30:
                 return self.finish_run(completed, attempted, unconfirmed, "没有其他可对话角色")
             last_bottom = signature
             self.swipe(405, 618, 405, 195)

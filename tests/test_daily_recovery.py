@@ -366,6 +366,65 @@ class RecoveryTests(unittest.TestCase):
         self.assertTrue(self.run_replay(model))
         self.assertEqual(model.events, ['角色A', '角色B'])
 
+    def test_max_favor_is_skipped_and_learns_level_for_list_fast_skip(self):
+        model = FavorReplay(['success', 'success', 'success'], limit=1)
+        model.names = ['满级A', '满级B', '未满C']
+        lvls = {'满级A': 30, '满级B': 30, '未满C': 20}
+        opened = []
+        model.list_candidates = lambda: [
+            NS(text=name, box=NS(x=224, y=162 + i * 100, w=80, h=24))
+            for i, name in enumerate(model.names)
+        ]
+        model.list_levels = lambda: [(182 + i * 100, lvls[n]) for i, n in enumerate(model.names)]
+        model.is_max_favor = lambda: model.state == 'detail' and lvls[model.names[model.selected]] >= 30
+        model.detail_level = lambda: lvls[model.names[model.selected]]
+        orig_click_row = model.click_row
+        def click_row(item, delay=.5):
+            if model.state == 'list':
+                opened.append(item.text)
+            return orig_click_row(item, delay)
+        model.click_row = click_row
+        self.assertTrue(self.run_replay(model))
+        # First MAX (满级A) opens once to confirm MAX=Lv.30; second MAX (满级B) is skipped right on the list!
+        self.assertEqual(opened, ['满级A', '未满C'])
+        self.assertEqual(model.events, ['未满C'])
+
+    def test_favor_sort_order_selects_desc_top_or_asc_bottom_option(self):
+        for order, expected_y in (('desc', 89), ('asc', 132)):
+            with self.subTest(order=order):
+                action = FavorTalk()
+                action.param = {'order': order}
+                action.context = NS(tasker=NS(stopping=False))
+                action.pause = action.capture = action.log = lambda *args: None
+                dropdown_open = [False]
+                clicks = []
+                def click(x, y, delay=.5):
+                    clicks.append((x, y))
+                    dropdown_open[0] = True
+                def click_row(r, delay=.5):
+                    clicks.append((r.box.x + r.box.w // 2, r.box.y + r.box.h // 2))
+                    dropdown_open[0] = False
+                def ocr(pattern, roi):
+                    if roi == (660, 60, 140, 110) and dropdown_open[0]:
+                        return [
+                            NS(text='好感度', box=NS(x=706, y=79, w=53, h=21)),
+                            NS(text='好感度', box=NS(x=706, y=122, w=53, h=21)),
+                        ]
+                    return []
+                action.click = click
+                action.click_row = click_row
+                action.ocr = ocr
+                action.find = lambda pattern, roi=None: NS(text='好感度') if not dropdown_open[0] else None
+                action.ensure_sort_order(order)
+                self.assertEqual(clicks, [(440, 90), (732, expected_y)])
+
+    def test_favor_task_exposes_order_option_with_desc_default(self):
+        task_cfg = json.loads((ROOT / 'assets/resource/tasks/daily/favor_task.json').read_text('utf-8'))
+        opt = task_cfg['option']['Local_FavorOrder']
+        self.assertIn('Local_FavorOrder', task_cfg['task'][0]['option'])
+        self.assertEqual(opt['default_case'], '从高到低')
+        self.assertEqual([c['name'] for c in opt['cases']], ['从高到低', '由低到高', '跟随游戏当前'])
+
     def test_stop_while_talking_cannot_advance_or_open_another_person(self):
         model = FavorReplay(['success', 'success'])
         normal_click = model.click_row
