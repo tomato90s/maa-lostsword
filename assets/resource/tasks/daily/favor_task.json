@@ -9,9 +9,10 @@
             "label": "💬好感",
             "default_check": true,
             "option": [
-                "Local_FavorLimit"
+                "Local_FavorLimit",
+                "Local_FavorOrder"
             ],
-            "description": "每天最多7次，已完成角色自动跳过；遇到只播放好感剧情、未消耗每日次数的角色，会换其他角色继续完成。"
+            "description": "每天最多7次，可按好感度从高到低、由低到高或跟随游戏当前排序；满级好感（MAX）、今日已完成角色及只播剧情不扣次数的角色均会自动跳过。"
         }
     ],
     "option": {
@@ -39,6 +40,56 @@
                     }
                 }
             }
+        },
+        "Local_FavorOrder": {
+            "type": "select",
+            "label": "好感度排序",
+            "description": "从高到低（默认）：按好感度降序逐个对话，遇满级（MAX）自动跳过；由低到高：按好感度升序对话；跟随游戏当前：不切换排序下拉框。",
+            "default_case": "从高到低",
+            "cases": [
+                {
+                    "name": "从高到低",
+                    "pipeline_override": {
+                        "Local_FavorOrderPolicy": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "order": "desc"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "由低到高",
+                    "pipeline_override": {
+                        "Local_FavorOrderPolicy": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "order": "asc"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "跟随游戏当前",
+                    "pipeline_override": {
+                        "Local_FavorOrderPolicy": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "order": "default"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
         }
     }
 }

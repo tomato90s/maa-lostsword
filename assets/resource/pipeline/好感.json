@@ -696,6 +696,21 @@
             "LocalTaskFailed"
         ]
     },
+    "Local_FavorOrderPolicy": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "my_action_111",
+                "custom_action_param": {
+                    "order": "desc"
+                }
+            }
+        },
+        "on_error": [
+            "LocalCrashRecovery",
+            "LocalTaskFailed"
+        ]
+    },
     "LocalFavor_Run": {
         "action": {
             "type": "Custom",

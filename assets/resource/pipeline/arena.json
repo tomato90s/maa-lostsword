@@ -923,6 +923,21 @@
             "LocalTaskFailed"
         ]
     },
+    "Local_ArenaQuickPolicy": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "my_action_111",
+                "custom_action_param": {
+                    "quick_battle": false
+                }
+            }
+        },
+        "on_error": [
+            "LocalCrashRecovery",
+            "LocalTaskFailed"
+        ]
+    },
     "LocalArena_Run": {
         "action": {
             "type": "Custom",

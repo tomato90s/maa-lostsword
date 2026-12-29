@@ -123,7 +123,11 @@ class VillageHunt(SeasonalScreen):
         self.username = name.text.strip()
         self.open_menu()
         diamonds = self.number((850,655,105,42))
-        self.click(1236,36,1.0)
+        close_btn = self.node("全局-关闭菜单")
+        if close_btn and hasattr(close_btn, "best_result") and getattr(close_btn.best_result, "box", None):
+            self.click_row(close_btn.best_result, 1.0)
+        else:
+            self.click(1234, 47, 1.0)
         return diamonds
 
     def redeem(self):

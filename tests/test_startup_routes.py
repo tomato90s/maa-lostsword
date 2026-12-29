@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMON = json.loads((ROOT / "assets/resource/pipeline/common.json").read_text("utf-8"))
 STARTUP = json.loads((ROOT / "assets/resource/pipeline/startup.json").read_text("utf-8"))
 SLIME = json.loads((ROOT / "assets/resource/pipeline/slime_race.json").read_text("utf-8"))
+RECOVERY = json.loads((ROOT / "assets/resource/pipeline/local_recovery.json").read_text("utf-8"))
 
 
 class StartupRouteTests(unittest.TestCase):
@@ -29,7 +30,7 @@ class StartupRouteTests(unittest.TestCase):
     def test_return_candidates_do_not_share_ocr_batch_cache_names(self):
         # Maa 5.10's batch planner keys inline OCR by sub_name. Reusing its
         # default "OCR" makes the village caption read another node's crop.
-        nodes = {**COMMON, **SLIME}
+        nodes = {**COMMON, **SLIME, **RECOVERY}
         names = []
         def collect(recognition, name):
             kind = recognition["type"]
@@ -57,6 +58,28 @@ class StartupRouteTests(unittest.TestCase):
         dismiss = COMMON["LocalBattleResultDismiss"]
         self.assertEqual(dismiss["recognition"]["type"], "OCR")
         self.assertEqual(dismiss["recognition"]["param"]["expected"], ["请点击屏幕"])
+
+    def test_return_main_can_exit_stonehenge_and_click_menu_check_retries(self):
+        nodes = COMMON["ReturnMain"]["next"]
+        self.assertIn("[JumpBack]LocalStonehenge_Exit", nodes)
+        self.assertIn("[JumpBack]LocalStonehenge_OpenMenu", nodes)
+        self.assertLess(nodes.index("[JumpBack]LocalStonehenge_Exit"), nodes.index("[JumpBack]LocalStonehenge_OpenMenu"))
+        dungeon = json.loads((ROOT / "assets/resource/pipeline/副本.json").read_text("utf-8"))
+        check = dungeon["副本_巨石阵_点击主菜单_Check"]
+        self.assertIn("巨石阵", check["recognition"]["param"]["expected"][0])
+        self.assertGreaterEqual(check.get("max_hit", 0), 3)
+
+    def test_disconnect_recovery_guards_home_recognition_in_startup_and_return_main(self):
+        for nodes in (STARTUP["StartApp"]["next"], COMMON["ReturnMain"]["next"]):
+            self.assertIn("[JumpBack]LocalDisconnectRecovery", nodes)
+            self.assertLess(
+                nodes.index("[JumpBack]LocalDisconnectRecovery"),
+                nodes.index("HomeFlagCloseReturnMain"),
+            )
+        rec = RECOVERY["LocalDisconnectRecovery"]
+        self.assertEqual(rec["recognition"]["type"], "OCR")
+        self.assertIn("服务器断开连接", rec["recognition"]["param"]["expected"][0])
+        self.assertEqual(rec["action"]["param"]["custom_action"], "LocalDisconnectRecovery")
 
 
 if __name__ == "__main__":

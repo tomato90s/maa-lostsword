@@ -7,6 +7,12 @@
         "next": ["ReturnMain"],
         "on_error": ["LocalTaskFailed"]
     },
+    "Local_BingoDrawPolicy": {
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "my_action_111", "custom_action_param": {"draw": true}}
+        }
+    },
     "LocalRoulette_Entry": {
         "action": {"type": "Custom", "param": {"custom_action": "LocalRouletteFree", "custom_action_param": {}}},
         "next": ["ReturnMain"],

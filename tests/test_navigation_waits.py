@@ -69,6 +69,33 @@ class NavigationWaitTests(unittest.TestCase):
         self.assertEqual(len(action.clicks), 2)
         self.assertFalse(action.visible)
 
+    def test_diamond_balance_closes_menu_via_close_button_template_and_fallback_center(self):
+        from maa.define import Rect
+        for with_template in (True, False):
+            with self.subTest(with_template=with_template):
+                action = DailyFreeSummon()
+                action.home = lambda: None
+                action.visible = False
+                action.clicks = []
+                action.pause = lambda *args: None
+                action.capture = lambda: None
+                action.find = lambda *args: NS() if action.visible else None
+                def node(name):
+                    if name == "HomeFlagCloseReturnMain":
+                        return not action.visible
+                    if name == "全局-关闭菜单" and with_template and action.visible:
+                        return NS(best_result=NS(box=Rect(1212, 25, 45, 45)))
+                    return None
+                def click(x, y, delay=.5):
+                    action.clicks.append((x, y))
+                    action.visible = not action.visible
+                action.node = node
+                action.click = click
+                action.number = lambda roi: 123227
+                self.assertEqual(action.diamond_balance(), 123227)
+                self.assertEqual(action.clicks, [(1236, 36), (1234, 47)])
+                self.assertFalse(action.visible)
+
     def test_dropped_weekly_tab_does_not_skip_weekly_or_repeat_daily_purchase(self):
         action = GiftReplay(periods=["每日", "每周"])
         action.weekly_clicks = 0

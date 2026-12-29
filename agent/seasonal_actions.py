@@ -116,6 +116,8 @@ class SeasonalScreen(ScreenAction):
         if (self.find(r"VICTORY|DEFEAT", (50, 25, 450, 110))
                 or self.find(r"请点击屏幕", (900, 480, 380, 110))):
             self.click(640, 360, 1)
+        elif close_caption := self.find(r"点击关闭画面", (450, 590, 380, 90)):
+            self.click_row(close_caption, 1)
         result = self.context.run_task("ReturnMain", {
             "HomeFlagCloseReturnMain": {"next": []},
             "LocalCrashRecovery": {"enabled": False}})
@@ -190,11 +192,23 @@ class BingoCraft(SeasonalScreen):
             template=["local_craft_lock.png"], roi=[165, 135, 65, 95], threshold=[.88]), self.image)
         return bool(result and result.hit)
 
+    def currency_label(self):
+        # Accept seasonal event currencies (e.g. 驯鹿币, 南瓜币, 夏日币),
+        # while explicitly rejecting 金币 and 钻石. Filter in Python because
+        # MaaFramework's C++ OCR regex engine rejects PCRE lookaheads/\u ranges.
+        for row in self.ocr(r".+", (960, 190, 220, 55)):
+            text = row.text.strip()
+            if re.fullmatch(r"(?!钻石$|金币$)[\u4e00-\u9fffA-Za-z0-9]{1,8}币", text):
+                self._currency_name = text
+                return text
+        return None
+
     def recipe(self):
-        return (self.find(r"^宾果票券$", (570, 135, 210, 65))
-                and self.find(r"^南瓜币$", (960, 190, 220, 55)))
+        return bool(self.find(r"^宾果票券$", (570, 135, 210, 65))
+                    and self.currency_label())
 
     def material(self):
+        coin_name = getattr(self, "_currency_name", None) or "活动币"
         conflict = False
         for _ in range(3):
             readings = []
@@ -210,8 +224,8 @@ class BingoCraft(SeasonalScreen):
             self.pause(.3)
             self.capture()
         if conflict:
-            raise RuntimeError("南瓜币用量识别冲突，不制作")
-        raise RuntimeError("南瓜币用量无法确认，不制作")
+            raise RuntimeError(f"{coin_name}用量识别冲突，不制作")
+        raise RuntimeError(f"{coin_name}用量无法确认，不制作")
 
     def select_activity_ticket(self):
         # The menu can disappear before the crafting tabs accept input.
@@ -256,13 +270,112 @@ class BingoCraft(SeasonalScreen):
             raise RuntimeError("宾果材料单价或数量异常，不制作")
         return cost // 20
 
-    def execute(self):
-        limit = int(self.param.get("limit", 5))
-        if not 0 <= limit <= 5:
-            raise RuntimeError("宾果票券数量须为0至5")
-        if not limit:
-            self.log("数量为0，跳过")
-            return True
+    def draw_enabled(self):
+        ctx = getattr(self, "context", None)
+        if not ctx or not hasattr(ctx, "get_node_data"):
+            return False
+        return bool(self.policy("Local_BingoDrawPolicy").get("draw", True))
+
+    def bingo_page(self):
+        return bool(self.find(r"宾果盘完成奖励", (800, 105, 240, 55))
+                    and self.find(r"^面板$", (630, 105, 160, 55)))
+
+    def bingo_tickets(self):
+        return self.number((1110, 15, 95, 40))
+
+    def open_bingo_event(self):
+        self.open_menu("活动")
+        for _ in range(12):
+            if self.find(r"宾果", (0, 140, 240, 560)):
+                break
+            if self.find(r"签到活动|特别活动|任务活动", (0, 40, 240, 660)):
+                break
+            self.pause(.4)
+            self.capture()
+        entry = self.find(r"宾果", (0, 140, 240, 560))
+        if not entry:
+            self.swipe(110, 560, 110, 220)
+            self.pause(.5)
+            self.capture()
+            entry = self.find(r"宾果", (0, 140, 240, 560))
+        if not entry:
+            self.log("活动列表中未找到宾果活动（可能已结束），正常跳过")
+            return False
+        for attempt in range(2):
+            self.click_row(entry, 1)
+            if self.wait_for(self.bingo_page, attempts=10, stable=2):
+                return True
+            if attempt == 0:
+                entry = self.find(r"宾果", (0, 140, 240, 560))
+                if not entry:
+                    break
+        raise RuntimeError("未确认宾果活动页面")
+
+    def draw_bingo_event(self):
+        if not self.open_bingo_event():
+            return 0
+        rounds = 0
+        for _ in range(20):
+            self.capture()
+            if self.close_reward():
+                continue
+            if not self.bingo_page():
+                raise RuntimeError("宾果活动页面已变化，停止抽取")
+            before = self.bingo_tickets()
+            if before <= 0:
+                self.log("当前宾果票券为0张，活动宾果抽取结束")
+                break
+            button = (self.find(r"全部抽取", (875, 635, 250, 60))
+                      or self.find(r"抽取1次", (600, 635, 250, 60)))
+            if not button:
+                raise RuntimeError("未找到活动宾果抽取按钮")
+            self.log(f"当前宾果票券{before}张，点击{button.text}")
+            self.click_row(button, .8)
+            confirmed = False
+            stable_after = None
+            stable_hits = 0
+            until = time.monotonic() + 35
+            while time.monotonic() < until:
+                self.capture()
+                cancel = self.find(r"取消", (300, 400, 650, 160))
+                if cancel and self.find(r"确认|确定", (300, 400, 650, 160)):
+                    self.click_row(cancel, .6)
+                    raise RuntimeError("宾果抽取出现额外确认弹窗，已取消并停止")
+                if self.close_reward():
+                    stable_hits = 0
+                    stable_after = None
+                    continue
+                if self.bingo_page():
+                    try:
+                        after = self.bingo_tickets()
+                    except RuntimeError:
+                        after = None
+                    if after is not None and after > before:
+                        raise RuntimeError(f"宾果票券异常增加{before}->{after}，停止")
+                    if after is not None and after < before:
+                        if after == stable_after:
+                            stable_hits += 1
+                        else:
+                            stable_after, stable_hits = after, 1
+                        if stable_hits >= 2:
+                            rounds += 1
+                            self.log(f"已完成第{rounds}轮宾果抽取，票券{before}->{after}")
+                            confirmed = True
+                            break
+                    else:
+                        stable_hits = 0
+                        stable_after = None
+                else:
+                    stable_hits = 0
+                    stable_after = None
+                self.pause(.4)
+            if not confirmed:
+                raise RuntimeError("活动宾果抽取结果未确认，不重复点击")
+            self.pause(.4)
+        self.log(f"活动宾果抽取完成：共执行{rounds}轮")
+        return rounds
+
+    def craft(self, limit):
         self.open_menu("制作")
         ticket = self.select_activity_ticket()
         if ticket is None:
@@ -277,7 +390,8 @@ class BingoCraft(SeasonalScreen):
             if not ticket:
                 break
         if not self.recipe():
-            raise RuntimeError("配方名称或南瓜币材料不匹配，不制作")
+            raise RuntimeError("配方名称或活动币材料不匹配，不制作")
+        coin_name = getattr(self, "_currency_name", None) or "活动币"
         if self.recipe_locked():
             self.log("宾果票券配方已锁定，正常跳过")
             return True
@@ -287,12 +401,12 @@ class BingoCraft(SeasonalScreen):
             return True
         owned, required = self.material()
         if owned < 20:
-            self.log(f"南瓜币不足（{owned}/20），本次未制作")
+            self.log(f"{coin_name}不足（{owned}/20），本次未制作")
             return True
         before_tickets = self.number((1000, 15, 70, 40))
         before_coins = self.number((1120, 15, 90, 40))
         if owned != before_coins:
-            raise RuntimeError("南瓜币余额与材料栏不一致，不制作")
+            raise RuntimeError(f"{coin_name}余额与材料栏不一致，不制作")
         quantity = self.selected_quantity()
         if quantity not in (0, 1):
             raise RuntimeError("配方初始数量不是0或默认1，不沿用未知选择")
@@ -316,7 +430,7 @@ class BingoCraft(SeasonalScreen):
         button = self.find(r"^制作$", (1090, 645, 175, 65))
         if not button:
             raise RuntimeError("未确认制作按钮")
-        self.log(f"制作{quantity}张宾果票券，使用{required}南瓜币")
+        self.log(f"制作{quantity}张宾果票券，使用{required}{coin_name}")
         self.click_row(button, .8)
         # One commit only: an uncertain response must never trigger another craft.
         until = time.monotonic() + 35
@@ -331,12 +445,24 @@ class BingoCraft(SeasonalScreen):
                         ):
                     # Both inventory balances independently prove the craft;
                     # the locked recipe counter can be unreadable after 5/5.
-                    self.log(f"已确认票券{before_tickets}->{tickets}，南瓜币{before_coins}->{coins}")
+                    self.log(f"已确认票券{before_tickets}->{tickets}，{coin_name}{before_coins}->{coins}")
                     return True
                 if tickets not in (before_tickets, before_tickets + quantity):
                     raise RuntimeError("制作后票券余额异常，不再次制作")
             self.pause(.5)
         raise RuntimeError("已提交一次制作，结果尚未确认，不再次制作")
+
+    def execute(self):
+        limit = int(self.param.get("limit", 5))
+        if not 0 <= limit <= 5:
+            raise RuntimeError("宾果票券数量须为0至5")
+        if limit:
+            self.craft(limit)
+        else:
+            self.log("数量为0，跳过")
+        if self.draw_enabled():
+            self.draw_bingo_event()
+        return True
 
 
 class RaidSweep(SeasonalScreen):
@@ -461,9 +587,11 @@ class RaidSweep(SeasonalScreen):
                     stable = 0
                     continue
                 decreased = last_free == before_free - 1
-                # A pending write is observed, never resubmitted. Preserve the
-                # existing last-free-entry recovery when the reward was missed.
-                proven = decreased and (reward or (recovering and last_free == 0))
+                # A pending write is observed, never resubmitted. During
+                # recovery an exact free-counter decrement with non-decreasing
+                # tickets proves the prior free sweep completed even if a later
+                # ReturnMain already dismissed the reward modal.
+                proven = decreased and (reward or recovering)
                 stable = stable + 1 if proven else 0
                 if stable >= 2:
                     record = {"status": "counter_confirmed" if recovering else "confirmed",
@@ -548,6 +676,15 @@ class RouletteFree(SeasonalScreen):
 
     def execute(self):
         self.open_activity("贝迪兔女郎轮盘")
+        if not self.wait_for(self.page, attempts=10, stable=1):
+            for retry in range(2):
+                entry = self.find(r"贝迪.*轮盘|兔女郎轮盘", (0, 175, 225, 500))
+                if not entry:
+                    break
+                self.log(f"点击轮盘活动后尚未切页，第{retry + 1}次重试")
+                self.click_row(entry, 1)
+                if self.wait_for(self.page, attempts=10, stable=1):
+                    break
         if not self.page():
             raise RuntimeError("未确认贝迪兔女郎轮盘页面")
         remaining = self.free_remaining()
@@ -621,10 +758,16 @@ class DailyFreeSummon(SeasonalScreen):
         if not ready():
             raise RuntimeError("未确认大厅菜单，无法核对召唤前后钻石")
         value = self.number((850, 655, 105, 42))
-        for _ in range(2):
+        for _ in range(3):
             if not ready() and self.node("HomeFlagCloseReturnMain"):
                 return value
-            self.click(1236, 36, .8)
+            close_btn = self.node("全局-关闭菜单")
+            if close_btn and hasattr(close_btn, "best_result") and getattr(close_btn.best_result, "box", None):
+                self.click_row(close_btn.best_result, .8)
+            else:
+                # The expanded menu's X button centers around (1234, 47);
+                # (1236, 36) sits near its top edge and can be ignored.
+                self.click(1234, 47, .8)
             if self.wait_for(lambda: not ready() and self.node("HomeFlagCloseReturnMain")):
                 return value
         raise RuntimeError("核对钻石后菜单尚未关闭")
@@ -665,8 +808,29 @@ class DailyFreeSummon(SeasonalScreen):
         except RuntimeError as exc:
             raise RuntimeError(name + f"召唤券数量无法确认（图标x={box.x}）") from exc
 
+    def _tap_free_button(self, button, free, attempt=0):
+        bbox = getattr(button, "box", None)
+        fbox = getattr(free, "box", None)
+        if bbox is not None and fbox is not None:
+            if not isinstance(bbox, Rect):
+                bbox = Rect(*bbox)
+            if not isinstance(fbox, Rect):
+                fbox = Rect(*fbox)
+            if attempt == 0:
+                cx = (bbox.x + bbox.w // 2 + fbox.x + fbox.w // 2) // 2
+                cy = (bbox.y + bbox.h // 2 + fbox.y + fbox.h // 2) // 2
+                self.click(cx, cy, .8)
+                return
+            if attempt >= 2:
+                self.click_row(free, .8)
+                return
+        self.click_row(button, .8)
+
     def summon(self, name):
         self.select_tab(name)
+        # Brief settle after switching banner tabs so the free button finishes binding.
+        self.pause(.6)
+        self.capture()
         free = self.find(r"^免费$", (740, 655, 150, 45))
         if not free:
             used_node = "Draw_CharacterFreeUsed_Ticket" if name == "领取角色" else "Draw_PetFreeUsed_Ticket"
@@ -681,9 +845,11 @@ class DailyFreeSummon(SeasonalScreen):
         if not button:
             raise RuntimeError("未确认免费单次召唤按钮")
         self.log(f"{name}已确认免费，当前召唤券{tickets}，只提交一次")
-        self.click_row(button, .8)
+        self._tap_free_button(button, free, attempt=0)
+        last_click_at = time.monotonic()
         result_seen = False
-        retried = False
+        retries = 0
+        max_retries = 2
         unchanged = 0
         until = time.monotonic() + 45
         while time.monotonic() < until:
@@ -715,18 +881,20 @@ class DailyFreeSummon(SeasonalScreen):
                 after = self.ticket_balance(name)
                 if after != tickets:
                     raise RuntimeError(name + "召唤券发生变化，停止后续召唤")
-                still_free = bool(self.find(r"^免费$", (740, 655, 150, 45)))
+                still_free = self.find(r"^免费$", (740, 655, 150, 45))
                 if result_seen and not still_free:
                     self.log(f"{name}免费召唤结果已确认，召唤券保持{after}")
                     return
-                if not result_seen and not retried and still_free:
+                if not result_seen and retries < max_retries and still_free:
                     unchanged += 1
-                    if unchanged >= 6:
+                    if unchanged >= 6 and time.monotonic() - last_click_at >= 6.0:
                         retry_btn = self.find(r"^召唤1次$", (735, 615, 170, 45))
-                        if retry_btn and self.find(r"^免费$", (740, 655, 150, 45)) and self.ticket_balance(name) == tickets:
-                            self.log(f"{name}点击免费召唤后页面与券数连续未变，补点一次免费召唤")
-                            self.click_row(retry_btn, .8)
-                            retried = True
+                        retry_free = self.find(r"^免费$", (740, 655, 150, 45))
+                        if retry_btn and retry_free and self.ticket_balance(name) == tickets:
+                            retries += 1
+                            self.log(f"{name}点击免费召唤后页面与券数连续未变，第{retries}次补点免费召唤")
+                            self._tap_free_button(retry_btn, retry_free, attempt=retries)
+                            last_click_at = time.monotonic()
                             unchanged = 0
                             continue
                 else:

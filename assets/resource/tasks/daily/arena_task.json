@@ -9,9 +9,10 @@
             "label": "🏆竞技场",
             "default_check": true,
             "option": [
-                "Local_ArenaLimit"
+                "Local_ArenaLimit",
+                "Local_ArenaQuickBattle"
             ],
-            "description": "先用票券，再接受至多3次0钻石免费机会；机会耗尽或达到设置上限均正常结束，绝不购买付费挑战。"
+            "description": "先用票券，再接受至多3次0钻石免费机会；可选开启快速战斗直接点击对手行「快速战斗」按钮，机会耗尽或达到设置上限均正常结束，绝不购买付费挑战。"
         }
     ],
     "option": {
@@ -40,6 +41,42 @@
                 }
             },
             "description": "不是必须打满的目标；票券和免费机会提前用尽也算正常完成。"
+        },
+        "Local_ArenaQuickBattle": {
+            "type": "select",
+            "label": "挑战方式",
+            "description": "普通挑战（默认）：点击挑战进入备战页再开战；快速战斗：优先点击对手行的「快速战斗」直接结算（未检测到快速战斗时自动回退普通挑战），同样严格遵循0钻石免费上限，绝不花钻。",
+            "default_case": "普通挑战",
+            "cases": [
+                {
+                    "name": "普通挑战",
+                    "pipeline_override": {
+                        "Local_ArenaQuickPolicy": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "quick_battle": false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "快速战斗",
+                    "pipeline_override": {
+                        "Local_ArenaQuickPolicy": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "quick_battle": true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
         }
     }
 }

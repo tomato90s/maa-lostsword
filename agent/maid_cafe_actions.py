@@ -76,7 +76,10 @@ class MaidCafe(VillageHunt):
         self.capture()
 
     def enter_cafe_room(self):
-        self.enter()
+        if getattr(self, "_in_village_reenter", False):
+            self._in_village_reenter = False
+        else:
+            self.enter()
         if not self.room():
             self.leave_spawn()
         direction = 1
@@ -137,6 +140,7 @@ class MaidCafe(VillageHunt):
             raise RuntimeError("没有找到女仆店入口")
 
     def open_cafe(self):
+        self._in_village_reenter = False
         for attempt in range(3):
             try:
                 self.enter_cafe_room()
@@ -174,6 +178,7 @@ class MaidCafe(VillageHunt):
                                 self.log("寻找女仆丽塔时已退回村庄大街，重新进入女仆店")
                                 if self.village():
                                     self.walk(0, 1, 180)
+                                self._in_village_reenter = bool(self.village())
                                 break
                             outside_steps += 1
                             self.walk(-1, 0, 400)
@@ -181,7 +186,13 @@ class MaidCafe(VillageHunt):
                         if not self.village() and self.node("HomeFlagCloseReturnMain"):
                             raise LobbyBounce("寻找女仆丽塔时回到大厅")
                         self.pause(.5)
+                else:
+                    if self.village():
+                        self._in_village_reenter = True
+                    elif not self.node("HomeFlagCloseReturnMain"):
+                        self.home()
             except LobbyBounce:
+                self._in_village_reenter = False
                 self.trace_navigation()
                 if attempt == 2:
                     raise

@@ -1,6 +1,6 @@
 import unittest
 from agent.village_actions import VillageHunt, LobbyBounce
-from agent.daily_actions import VillageReturnLobby
+from agent.daily_actions import OpenTopRightMenu, VillageReturnLobby
 from types import SimpleNamespace as NS
 
 
@@ -68,6 +68,28 @@ class VillageArrivalTests(unittest.TestCase):
         action.page = "other"
         self.assertTrue(action.execute())
         self.assertEqual((action.opens, action.returns), (0,0))
+
+    def test_dropped_destination_click_retries_once_when_button_stays_visible(self):
+        action = self.return_model(opened=True)
+        def click_row(*args):
+            action.returns += 1
+            if action.returns >= 2:
+                action.page, action.frames = "loading", 0
+        action.click_row = click_row
+        self.assertTrue(action.execute())
+        self.assertEqual((action.opens, action.returns), (0, 2))
+
+    def test_open_top_right_menu_retries_dropped_click_until_menu_opens(self):
+        action = OpenTopRightMenu()
+        action.context = NS(tasker=NS(stopping=False))
+        action.image = None
+        action.pause = action.capture = action.log = lambda *args: None
+        clicks = []
+        action.click = lambda x, y, delay=.5: clicks.append((x, y))
+        action.node = lambda name: name == "HomeFlagCloseReturnMain"
+        action.find = lambda pattern, roi=None: NS(text="游戏专属编号") if len(clicks) >= 2 else None
+        self.assertTrue(action.execute())
+        self.assertEqual(clicks, [(1236, 36), (1236, 36)])
 
 
 if __name__ == "__main__": unittest.main()

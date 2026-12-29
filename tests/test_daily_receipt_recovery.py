@@ -53,6 +53,13 @@ class DailyReceiptRecoveryTests(unittest.TestCase):
         self.assertTrue(model.execute())
         self.assertEqual(model.clicks, 0)
 
+    def test_guild_invest_state_accepts_emblem_prefix_before_guild_title(self):
+        import re
+        action = GuildInvest()
+        action.find = lambda pattern, roi=None: NS(text="J公会") if re.search(pattern, "J公会") else None
+        action.ocr = lambda pattern, roi=None: [NS(text="0/1")]
+        self.assertEqual(action.state("coin"), 0)
+
     def test_unknown_investment_result_is_never_retried(self):
         model = InvestReplay(outcome="unknown")
         with self.assertRaisesRegex(RuntimeError, "结果不明"): model.execute()

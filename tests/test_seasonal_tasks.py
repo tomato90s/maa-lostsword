@@ -366,6 +366,16 @@ class SeasonalTests(unittest.TestCase):
             self.run_craft(spent)
         self.assertEqual(spent.commits, 0)
 
+    def test_raid_unknown_recovery_accepts_exact_free_decrement_without_modal(self):
+        pending = {"status": "unknown", "before_tickets": 399, "before_free": 3}
+        model = RaidReplay(previous=pending, free=2, limit=3)
+        model.tickets = 399
+        self.assertTrue(self.run_craft(model))
+        self.assertEqual((model.commits, model.free, model.tickets), (2, 0, 399))
+        self.assertEqual(model.records[1]["status"], "counter_confirmed")
+        self.assertFalse(model.records[1]["reward_verified"])
+        self.assertEqual(model.records[1]["after_free"], 2)
+
     def test_roulette_free_once_keeps_all_existing_tickets(self):
         for paid in (False, True):
             model = RouletteReplay(paid=paid)
@@ -441,6 +451,26 @@ class SeasonalTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "尚未完全确认"):
             self.run_craft(model)
         self.assertEqual(model.commits, 1)
+
+    def test_roulette_retries_tab_click_when_activity_entry_tap_drops(self):
+        model = RouletteReplay(free=0)
+        tab_clicks = [0]
+        model.page = lambda: tab_clicks[0] >= 1
+        def find(pattern, roi=None):
+            if roi == (0, 175, 225, 500):
+                return NS(text="贝迪兔女郎轮盘")
+            return NS(text="PUSH")
+        model.find = find
+        orig_click = model.click_row
+        def click_row(row, delay=.5):
+            if row.text == "贝迪兔女郎轮盘":
+                tab_clicks[0] += 1
+                return
+            orig_click(row, delay)
+        model.click_row = click_row
+        self.assertTrue(self.run_craft(model))
+        self.assertEqual(tab_clicks[0], 1)
+        self.assertEqual(model.commits, 0)
 
 
 if __name__ == "__main__":
