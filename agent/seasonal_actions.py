@@ -676,6 +676,15 @@ class RouletteFree(SeasonalScreen):
 
     def execute(self):
         self.open_activity("贝迪兔女郎轮盘")
+        if not self.wait_for(self.page, attempts=10, stable=1):
+            for retry in range(2):
+                entry = self.find(r"贝迪.*轮盘|兔女郎轮盘", (0, 175, 225, 500))
+                if not entry:
+                    break
+                self.log(f"点击轮盘活动后尚未切页，第{retry + 1}次重试")
+                self.click_row(entry, 1)
+                if self.wait_for(self.page, attempts=10, stable=1):
+                    break
         if not self.page():
             raise RuntimeError("未确认贝迪兔女郎轮盘页面")
         remaining = self.free_remaining()

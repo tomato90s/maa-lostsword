@@ -452,6 +452,26 @@ class SeasonalTests(unittest.TestCase):
             self.run_craft(model)
         self.assertEqual(model.commits, 1)
 
+    def test_roulette_retries_tab_click_when_activity_entry_tap_drops(self):
+        model = RouletteReplay(free=0)
+        tab_clicks = [0]
+        model.page = lambda: tab_clicks[0] >= 1
+        def find(pattern, roi=None):
+            if roi == (0, 175, 225, 500):
+                return NS(text="贝迪兔女郎轮盘")
+            return NS(text="PUSH")
+        model.find = find
+        orig_click = model.click_row
+        def click_row(row, delay=.5):
+            if row.text == "贝迪兔女郎轮盘":
+                tab_clicks[0] += 1
+                return
+            orig_click(row, delay)
+        model.click_row = click_row
+        self.assertTrue(self.run_craft(model))
+        self.assertEqual(tab_clicks[0], 1)
+        self.assertEqual(model.commits, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

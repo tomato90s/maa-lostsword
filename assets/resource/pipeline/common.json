@@ -174,24 +174,10 @@
             }
         },
         "action": {
-            "type": "Click",
+            "type": "Custom",
             "param": {
-                "target": [
-                    1236,
-                    36,
-                    1,
-                    1
-                ]
+                "custom_action": "LocalOpenTopRightMenu"
             }
-        },
-        "post_wait_freezes": {
-            "time": 500,
-            "target": [
-                1201,
-                21,
-                59,
-                52
-            ]
         },
         "$__mpe_code": {
             "position": {

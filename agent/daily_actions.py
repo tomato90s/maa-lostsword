@@ -221,11 +221,48 @@ class VillageReturnLobby(ScreenAction):
         destination = self.destination()
         if not destination:
             raise RuntimeError("未确认村庄菜单的前往大厅按钮")
-        self.click_row(destination, 1)
-        if not self.wait_for(lambda: self.node("HomeFlagCloseReturnMain"), attempts=30, stable=2):
-            raise RuntimeError("已点击前往大厅，尚未确认到达")
-        self.log("已识别前往大厅并确认返回")
-        return True
+        for attempt in range(2):
+            self.click_row(destination, 1)
+            if self.wait_for(lambda: self.node("HomeFlagCloseReturnMain"),
+                             attempts=16 if attempt == 0 else 25, stable=2):
+                self.log("已识别前往大厅并确认返回")
+                return True
+            if attempt == 0:
+                destination = self.destination()
+                if destination:
+                    self.log("点击前往大厅后菜单仍未关闭，重试一次")
+                    continue
+            break
+        raise RuntimeError("已点击前往大厅，尚未确认到达")
+
+
+class OpenTopRightMenu(ScreenAction):
+    label = "大厅菜单"
+    timeout = 30
+
+    def menu_open(self):
+        return bool(self.find(r"游戏专属编号", (850, 55, 350, 50)))
+
+    def execute(self):
+        if self.menu_open():
+            return True
+        from agent import crash_recovery
+        for attempt in range(3):
+            if crash_recovery.has_disconnect_dialog(self.context, self.image):
+                if not crash_recovery.ACTIONS["LocalCrashRecovery"].recover_disconnect(
+                        self.context, require_home=True):
+                    raise RuntimeError("打开大厅菜单前断线恢复失败")
+                self.capture()
+                if self.menu_open():
+                    return True
+            if attempt > 0:
+                self.log(f"右上角大厅菜单未展开，第{attempt}次重试")
+            self.click(1236, 36, .8)
+            if self.wait_for(self.menu_open, attempts=10, stable=1):
+                return True
+            if not self.node("HomeFlagCloseReturnMain"):
+                break
+        raise RuntimeError("点击右上角菜单后未能确认菜单展开")
 
 
 class GuildClaimReward(ScreenAction):
@@ -1497,6 +1534,7 @@ class ShopFreeGift(ScreenAction):
 
 ACTIONS = {"LocalGuildClaimReward": GuildClaimReward(), "LocalFavorTalk": FavorTalk(),
            "LocalVillageReturnLobby": VillageReturnLobby(),
+           "LocalOpenTopRightMenu": OpenTopRightMenu(),
            "LocalGuildDonationLimit": GuildDonationLimit(),
            "LocalGuildInvest": GuildInvest(), "LocalTreasureQuickFree": TreasureQuickFree(),
            "LocalDungeonOpenMenu": DungeonOpenMenu(),
