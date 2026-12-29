@@ -348,6 +348,24 @@ class RecoveryTests(unittest.TestCase):
                     self.run_replay(model)
                 self.assertEqual(model.events, model.names[:1])
 
+    def test_fullwidth_paren_talk_button_ocr_still_skips_unchanged_story(self):
+        # 2026-12-29 group log: tight crop OCR read "对话>" as "对话）" on Rachel.
+        model = FavorReplay(['unchanged', 'success'], limit=1)
+        orig_find = model.find
+        def find(pattern, roi=None):
+            if model.state == 'detail' and not model.done and roi == (738, 625, 220, 42):
+                return row('对话）') if re.search(pattern, '对话）') else None
+            return orig_find(pattern, roi)
+        orig_click = model.click_row
+        def click_row(item, delay=.5):
+            if model.state == 'detail' and item.text == '对话）':
+                item = row('对话>')
+            return orig_click(item, delay)
+        model.find = find
+        model.click_row = click_row
+        self.assertTrue(self.run_replay(model))
+        self.assertEqual(model.events, ['角色A', '角色B'])
+
     def test_stop_while_talking_cannot_advance_or_open_another_person(self):
         model = FavorReplay(['success', 'success'])
         normal_click = model.click_row

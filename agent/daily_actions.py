@@ -524,6 +524,7 @@ def daily_talk_count(text):
 class FavorTalk(ScreenAction):
     label = "好感"
     timeout = 420
+    talk_button_re = r"^对话\s*[>›)）》»❯]?$"
 
     def run(self, context, argv):
         self.trace_path = (Path(__file__).resolve().parents[1] / "debug"
@@ -573,7 +574,7 @@ class FavorTalk(ScreenAction):
         # The top title is white on a light background for some characters
         # (e.g. 雪泉). Prefer the duplicate name on the dark detail card, but
         # only after recognizing the talk controls on that same fresh frame.
-        if self.find(r"^对话\s*[>›]?$|对话完成|^[01]\s*[/／]\s*1$", (735, 575, 235, 90)):
+        if self.find(r"^对话\s*[>›)）》»❯]?$|对话完成|^[01]\s*[/／]\s*1$", (735, 575, 235, 90)):
             name = read_name((866, 140, 335, 36))
             if name:
                 return name
@@ -604,7 +605,7 @@ class FavorTalk(ScreenAction):
                 raise RuntimeError("等待对话按钮时角色发生变化，停止")
             if self.find(r"对话完成|已完成|1\s*/\s*1", (735, 575, 235, 90)):
                 return None
-            button = self.find(r"^对话\s*[>›]?$", (738, 625, 220, 42))
+            button = self.find(self.talk_button_re, (738, 625, 220, 42))
             if button:
                 return button
             if not dismissed and self.find(r"好感度上升", (450, 285, 400, 75)):
@@ -667,7 +668,7 @@ class FavorTalk(ScreenAction):
                     self.seen.add(name)
                     self.close_detail()
                     continue
-                button = self.find(r"^对话\s*[>›]?$", (738, 625, 220, 42))
+                button = self.find(self.talk_button_re, (738, 625, 220, 42))
                 if not button:
                     button = self.wait_detail_controls(name)
                     if button is None:
@@ -750,7 +751,7 @@ class FavorTalk(ScreenAction):
                 if after > before or after < before - 1:
                     raise RuntimeError(f"{name}对话次数异常：{before}/7 -> {after}/7，停止")
                 not_done = self.find(r"^0\s*[/／]\s*1$", (735, 575, 235, 90))
-                available = self.find(r"^对话\s*[>›]?$", (738, 625, 220, 42))
+                available = self.find(self.talk_button_re, (738, 625, 220, 42))
                 # This is an explicit unchanged result, not a successful talk.
                 # Leave this person pending and inspect another distinct person;
                 # never replay their story or spend another attempt on them.
