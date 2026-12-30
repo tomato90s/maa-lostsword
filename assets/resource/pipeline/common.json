@@ -227,6 +227,13 @@
         "next": [],
         "on_error": ["LocalTaskFailed"]
     },
+    "LocalStoryAdvance": {
+        "desc": "滞留在好感或剧情对话画面时优先点击选项或推进剧情以脱困",
+        "recognition": {"type": "OCR", "param": {"expected": ["Log|LOG"], "roi": [24, 4, 115, 65]}},
+        "action": {"type": "Custom", "param": {"custom_action": "LocalStoryAdvance"}},
+        "next": [],
+        "on_error": ["LocalTaskFailed"]
+    },
     "LocalStonehenge_Exit": {
         "desc": "从巨石阵菜单点击退场回到大厅",
         "recognition": {"type": "OCR", "param": {"expected": ["^退场$"], "roi": [925, 650, 80, 45]}},
@@ -257,6 +264,7 @@
             "[JumpBack]CardReward",
             "[JumpBack]Draw_ViewAll",
             "[JumpBack]LocalBattleResultDismiss",
+            "[JumpBack]LocalStoryAdvance",
             "[JumpBack]CloseX",
             "[JumpBack]Startup_CloseTopRight",
             "[JumpBack]Global_ItemObtained",

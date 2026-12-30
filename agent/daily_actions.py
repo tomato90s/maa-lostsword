@@ -525,6 +525,7 @@ class FavorTalk(ScreenAction):
     label = "好感"
     timeout = 420
     talk_button_re = r"^对话\s*[>›)）》»❯]?$"
+    story_fallback_points = ((264, 273), (640, 326), (640, 226), (640, 426))
 
     def run(self, context, argv):
         self.trace_path = (Path(__file__).resolve().parents[1] / "debug"
@@ -809,12 +810,27 @@ class FavorTalk(ScreenAction):
             return False
         return True
 
+    def story_choice(self):
+        ctx = getattr(self, "context", None)
+        if (not callable(getattr(ctx, "run_recognition_direct", None))
+                and "ocr" not in getattr(self, "__dict__", {})
+                and type(self).ocr is ScreenAction.ocr):
+            return None
+        rows = [r for r in self.ocr(r".+", (220, 190, 840, 275))
+                if r.score >= .7 and re.search(r"[\u4e00-\u9fffA-Za-z]", r.text)
+                and getattr(r, "box", None) is not None]
+        if not rows:
+            return None
+        rows.sort(key=lambda r: r.box.y)
+        return rows[len(rows) // 2]
+
     def finish_conversation(self, name, before):
         until = time.monotonic() + 55
         unchanged_since = None
         unchanged_frames = 0
         last_state = None
         saw_story = False
+        story_taps = 0
         other_name = None
         other_frames = 0
         while time.monotonic() < until:
@@ -866,12 +882,41 @@ class FavorTalk(ScreenAction):
                 if not saw_story:
                     self.log(f"{name}已进入剧情")
                 saw_story = True
-                self.click(264, 273, .7)
+                choice = self.story_choice()
+                if choice is not None:
+                    box = choice.box if isinstance(choice.box, Rect) else Rect(*choice.box)
+                    self.click(box.x + box.w // 2, box.y + box.h // 2, .7)
+                else:
+                    x, y = self.story_fallback_points[story_taps % len(self.story_fallback_points)]
+                    self.click(x, y, .7)
+                story_taps += 1
                 continue
             if self.close_reward():
                 continue
             self.pause(.4)
         raise RuntimeError(f"{name}的对话结果未确认，不重复对话")
+
+
+class StoryAdvance(ScreenAction):
+    label = "剧情退出"
+    timeout = 15
+    _tap_index = 0
+
+    def execute(self):
+        rows = [r for r in self.ocr(r".+", (220, 190, 840, 275))
+                if r.score >= .7 and re.search(r"[\u4e00-\u9fffA-Za-z]", r.text)
+                and getattr(r, "box", None) is not None]
+        if rows:
+            rows.sort(key=lambda r: r.box.y)
+            choice = rows[len(rows) // 2]
+            box = choice.box if isinstance(choice.box, Rect) else Rect(*choice.box)
+            self.click(box.x + box.w // 2, box.y + box.h // 2, .7)
+            return True
+        points = FavorTalk.story_fallback_points
+        x, y = points[self._tap_index % len(points)]
+        self._tap_index += 1
+        self.click(x, y, .7)
+        return True
 
 
 def arena_cost(text):
@@ -1626,6 +1671,7 @@ class ShopFreeGift(ScreenAction):
 
 
 ACTIONS = {"LocalGuildClaimReward": GuildClaimReward(), "LocalFavorTalk": FavorTalk(),
+           "LocalStoryAdvance": StoryAdvance(),
            "LocalVillageReturnLobby": VillageReturnLobby(),
            "LocalOpenTopRightMenu": OpenTopRightMenu(),
            "LocalGuildDonationLimit": GuildDonationLimit(),
