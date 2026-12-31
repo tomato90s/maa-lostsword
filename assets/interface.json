@@ -21,6 +21,14 @@
             "path": [
                 "./resource"
             ]
+        },
+        {
+            "name": "全球服",
+            "description": "请先在游戏中选好全球服。启动游戏时只识别全球服登录标识，不自动切换服务器。",
+            "path": [
+                "./resource",
+                "./resource/global"
+            ]
         }
     ],
     "task": [],
