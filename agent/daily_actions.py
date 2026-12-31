@@ -224,7 +224,7 @@ class VillageReturnLobby(ScreenAction):
         for attempt in range(2):
             self.click_row(destination, 1)
             if self.wait_for(lambda: self.node("HomeFlagCloseReturnMain"),
-                             attempts=16 if attempt == 0 else 25, stable=2):
+                             attempts=20 if attempt == 0 else 45, stable=2):
                 self.log("已识别前往大厅并确认返回")
                 return True
             if attempt == 0:
@@ -232,6 +232,11 @@ class VillageReturnLobby(ScreenAction):
                 if destination:
                     self.log("点击前往大厅后菜单仍未关闭，重试一次")
                     continue
+                # Menu already closed: the game is transitioning back to the lobby.
+                if self.wait_for(lambda: self.node("HomeFlagCloseReturnMain"),
+                                 attempts=45, stable=2):
+                    self.log("已识别前往大厅并确认返回")
+                    return True
             break
         raise RuntimeError("已点击前往大厅，尚未确认到达")
 

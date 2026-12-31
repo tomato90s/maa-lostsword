@@ -197,7 +197,9 @@ class VillageHunt(SeasonalScreen):
         if not entry or not self.node("HomeFlagCloseReturnMain"):
             raise RuntimeError("未确认大厅村庄入口")
         self.click_row(entry,3)
-        until = time.monotonic() + 18
+        retried = False
+        lobby_streak = 0
+        until = time.monotonic() + 24
         while time.monotonic() < until:
             self.capture()
             if self.village():
@@ -208,6 +210,22 @@ class VillageHunt(SeasonalScreen):
                 if self.village():
                     self.trace_navigation()
                     return
+                lobby_streak = 0
+                continue
+            if not retried and self.node("HomeFlagCloseReturnMain"):
+                retry_entry = self.find(r"前往.*村庄", (1050,140,190,90))
+                if retry_entry:
+                    lobby_streak += 1
+                    if lobby_streak >= 4:
+                        self.log("点击前往村庄后仍在大厅，重试一次")
+                        self.click_row(retry_entry, 3)
+                        retried = True
+                        lobby_streak = 0
+                        continue
+                else:
+                    lobby_streak = 0
+            else:
+                lobby_streak = 0
             self.pause(.5)
         raise RuntimeError("进入村庄后未确认攻击界面")
 
