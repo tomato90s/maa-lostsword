@@ -42,6 +42,21 @@ def args(scope):
 
 
 class GuildDonationTests(unittest.TestCase):
+    def test_sign_in_checks_foreground_before_using_guild_page_fallback(self):
+        close = PIPELINE["公会-已签到"]
+        self.assertEqual(close["next"], ["公会-已签到-Check", "公会-已签到-已关闭弹框"])
+        self.assertEqual(close["max_hit"], 2)
+        self.assertNotIn("action", PIPELINE["公会-已签到-Check"])
+        returned = PIPELINE["公会-已签到-已关闭弹框"]
+        intro, fallback = returned["recognition"]["param"]["any_of"]
+        self.assertEqual(PIPELINE[intro]["recognition"]["param"]["expected"], ["简介"])
+        self.assertEqual(fallback["recognition"], "And")
+        self.assertEqual([part["expected"] for part in fallback["all_of"]],
+                         [["^公会信息$"], ["^捐献$"]])
+        action = returned["action"]["param"]
+        self.assertEqual(action["custom_action"], "DisableNode")
+        self.assertEqual(action["custom_action_param"]["node_name"], "公会-签到")
+
     def test_each_option_overrides_a_different_policy_node(self):
         coin = TASK['option']['Local_GuildCoinLimit']['pipeline_override']
         token = TASK['option']['Local_GuildTokenLimit']['pipeline_override']
