@@ -521,6 +521,10 @@ def daily_talk_count(text):
     return int(match[1]) if match else None
 
 
+class TalkCountUnavailable(RuntimeError):
+    """A missing counter is retryable; controller and stop errors are not."""
+
+
 class FavorTalk(ScreenAction):
     label = "好感"
     timeout = 420
@@ -548,16 +552,22 @@ class FavorTalk(ScreenAction):
         roi = (1020, 12, 110, 45) if detail else (24, 73, 210, 45)
         if detail:
             # At 1/7 the detector can split the counter into "1" and "17".
-            # Recognize the known numeric crop as a single line first.
-            for row in self.ocr(r".+", (1045, 20, 65, 32), only_rec=True):
-                value = daily_talk_count(row.text)
+            # The tighter crop excludes the border on the global detail card.
+            for crop in ((1045, 20, 65, 32), (1049, 22, 51, 28)):
+                rows = self.ocr(r".+", crop, only_rec=True)
+                value = daily_talk_count(rows[0].text) if len(rows) == 1 else None
                 if value is not None:
                     return value
-        for row in self.ocr(r".+", roi):
-            value = daily_talk_count(row.text)
+        rows = self.ocr(r".+", roi)
+        values = {daily_talk_count(row.text) for row in rows} - {None}
+        if len(values) == 1:
+            return values.pop()
+        if detail and not values and len(rows) > 1:
+            # Only reconstruct split "2", "/7" if the slash itself was read.
+            value = daily_talk_count("".join(row.text for row in sorted(rows, key=lambda r: r.box.x)))
             if value is not None:
                 return value
-        raise RuntimeError("无法确认今日剩余对话次数")
+        raise TalkCountUnavailable("无法确认今日剩余对话次数")
 
     def detail_name(self):
         def read_name(roi):
@@ -811,6 +821,7 @@ class FavorTalk(ScreenAction):
 
     def finish_conversation(self, name, before):
         until = time.monotonic() + 55
+        counter_misses = 0
         unchanged_since = None
         unchanged_frames = 0
         last_state = None
@@ -832,7 +843,19 @@ class FavorTalk(ScreenAction):
                     continue
                 other_name = None
                 other_frames = 0
-                after = self.remaining(detail=True)
+                try:
+                    after = self.remaining(detail=True)
+                except TalkCountUnavailable:
+                    # The name and completion badge can reappear before the
+                    # counter. Recheck the same character, never start a talk.
+                    counter_misses += 1
+                    if counter_misses >= 4:
+                        raise
+                    unchanged_since = None
+                    unchanged_frames = 0
+                    self.pause(.4)
+                    continue
+                counter_misses = 0
                 done = self.find(r"对话完成|已完成|1\s*/\s*1", (735, 575, 235, 90))
                 state = ("detail", after, bool(done))
                 if state != last_state:
@@ -1237,7 +1260,7 @@ class GemCombine(ScreenAction):
 
 def squad_free_status(text):
     compact = re.sub(r"[\s.。·]", "", text).replace("／", "/")
-    if re.search(r"1/1", compact):
+    if re.fullmatch(r"(?:开始匹配)?1/1|1/1开始匹配", compact):
         return True
     if re.search(r"0/1", compact) or re.fullmatch(r"[-—–_·•.~|]?\d+开始匹配|开始匹配\d+", compact):
         return False
@@ -1253,16 +1276,27 @@ class SquadDaily(ScreenAction):
 
     def free_status(self):
         rows = self.ocr(r".+", (950, 640, 250, 50))
-        status = squad_free_status("".join(r.text for r in rows))
-        if status is None and self.node("LocalSquad_TicketMode"):
+        text = "".join(r.text for r in rows)
+        status = squad_free_status(text)
+        if self.node("LocalSquad_TicketMode"):
             return False
+        if status is None and re.sub(r"\s", "", text) == "开始匹配":
+            # Sometimes only the caption is detected. Do not infer a free
+            # attempt from the caption, nor override a contradictory amount.
+            suffix = self.ocr(r".+", (1089, 644, 62, 40), only_rec=True)
+            if len(suffix) == 1:
+                status = squad_free_status(suffix[0].text)
         return status
 
     def ticket_balance(self):
         if not self.node("LocalSquad_TicketBalance"):
             return None
-        text = "".join(row.text for row in self.ocr(r".+", (1140, 18, 65, 35)))
-        text = re.sub(r"\s", "", text)
+        rows = self.ocr(r".+", (1140, 18, 65, 35))
+        if not rows:
+            # Single digits such as 3 may be skipped by text detection. Keep
+            # space for leading digits and read the entire line beside the flag.
+            rows = self.ocr(r".+", (1140, 21, 63, 28), only_rec=True)
+        text = re.sub(r"\s", "", rows[0].text) if len(rows) == 1 else ""
         return int(text) if re.fullmatch(r"\d+", text) else None
 
     def leave_result(self, result):
