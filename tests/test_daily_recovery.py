@@ -151,7 +151,7 @@ class FavorReplay(ReplayClock, FavorTalk):
 
     @staticmethod
     def assert_story_click(x, y):
-        assert (x, y) == (264, 273)
+        assert (x, y) in FavorTalk.story_fallback_points or (220 <= x <= 1060 and 190 <= y <= 465)
 
     def close_reward(self):
         return False
@@ -424,6 +424,37 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn('Local_FavorOrder', task_cfg['task'][0]['option'])
         self.assertEqual(opt['default_case'], '从高到低')
         self.assertEqual([c['name'] for c in opt['cases']], ['从高到低', '由低到高', '跟随游戏当前'])
+
+    def test_favor_three_choice_story_clicks_detected_choice_bar_instead_of_gap(self):
+        # 2026-12-30: Guinevere 3-choice dialogue had bars at y=226/326/426; old (264, 273) hit the gap.
+        model = FavorReplay(['success'], limit=1)
+        story_clicks = []
+        model.ocr = lambda pattern, roi: [
+            NS(text='你觉得我在看哪里?', score=0.98, box=Rect(540, 214, 200, 24)),
+            NS(text='你不是故意在展示吗?', score=0.98, box=Rect(530, 314, 220, 24)),
+            NS(text='你的眼睛像宝石一样美丽。', score=0.98, box=Rect(510, 414, 260, 24)),
+        ] if roi == (220, 190, 840, 275) else []
+        orig_click = model.click
+        def click(x, y, delay=.5):
+            if model.state == 'story':
+                story_clicks.append((x, y))
+            return orig_click(x, y, delay)
+        model.click = click
+        self.assertTrue(self.run_replay(model))
+        self.assertTrue(story_clicks)
+        self.assertTrue(all(295 <= y <= 357 for _, y in story_clicks), story_clicks)
+
+    def test_favor_story_fallback_cycles_past_273_gap_when_ocr_finds_no_choice(self):
+        model = FavorReplay(['success'], limit=1)
+        story_clicks = []
+        orig_click = model.click
+        def click(x, y, delay=.5):
+            if model.state == 'story':
+                story_clicks.append((x, y))
+            return orig_click(x, y, delay)
+        model.click = click
+        self.assertTrue(self.run_replay(model))
+        self.assertEqual(story_clicks, [(264, 273), (640, 326), (640, 226)])
 
     def test_stop_while_talking_cannot_advance_or_open_another_person(self):
         model = FavorReplay(['success', 'success'])

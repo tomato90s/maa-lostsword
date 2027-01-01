@@ -91,5 +91,26 @@ class VillageArrivalTests(unittest.TestCase):
         self.assertTrue(action.execute())
         self.assertEqual(clicks, [(1236, 36), (1236, 36)])
 
+    def test_slow_lobby_transition_after_menu_closes_keeps_waiting_without_reclicking(self):
+        action = self.return_model(opened=True)
+        def capture():
+            action.frames += 1
+            if action.page == "loading" and action.frames >= 25:
+                action.page = "home"
+        action.capture = capture
+        self.assertTrue(action.execute())
+        self.assertEqual((action.opens, action.returns), (0, 1))
+
+    def test_dropped_village_enter_click_retries_once_while_still_in_lobby(self):
+        action = VillageHunt()
+        action.pause = action.capture = action.log = action.trace_navigation = lambda *args: None
+        clicks = [0]
+        action.find = lambda pattern, roi=None: NS(text="前往村庄") if clicks[0] < 2 else None
+        action.node = lambda name: name == "HomeFlagCloseReturnMain" and clicks[0] < 2
+        action.village = lambda: clicks[0] >= 2
+        action.click_row = lambda row, delay=.5: clicks.__setitem__(0, clicks[0] + 1)
+        action.enter()
+        self.assertEqual(clicks[0], 2)
+
 
 if __name__ == "__main__": unittest.main()

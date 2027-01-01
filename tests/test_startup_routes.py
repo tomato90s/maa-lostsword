@@ -81,6 +81,14 @@ class StartupRouteTests(unittest.TestCase):
         self.assertIn("服务器断开连接", rec["recognition"]["param"]["expected"][0])
         self.assertEqual(rec["action"]["param"]["custom_action"], "LocalDisconnectRecovery")
 
+    def test_return_main_includes_story_advance_escape(self):
+        nodes = COMMON["ReturnMain"]["next"]
+        self.assertIn("[JumpBack]LocalStoryAdvance", nodes)
+        self.assertLess(nodes.index("[JumpBack]LocalStoryAdvance"), nodes.index("[JumpBack]CloseX"))
+        story = COMMON["LocalStoryAdvance"]
+        self.assertEqual(story["recognition"]["type"], "OCR")
+        self.assertEqual(story["action"]["param"]["custom_action"], "LocalStoryAdvance")
+
 
 if __name__ == "__main__":
     unittest.main()
