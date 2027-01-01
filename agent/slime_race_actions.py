@@ -211,21 +211,47 @@ class SlimeRace(VillageHunt):
         return speaker if speaker and speaker.text.strip() != "芬恩" else None
 
     def finn_anchor(self):
-        name = self.find(r"^芬恩$", (0,180,1260,220))
+        name = self.find(r"^芬\s*恩$", (0,180,1260,220))
         if name:
             return name,255
         # When the player is in front of Finn the two name tags overlap.
         # His yellow race-guide title stays visible above both names.
         guide = self.find(r"竞速向导", (0,180,1260,220))
-        return (guide,275) if guide else (None,255)
+        if guide:
+            return guide,275
+        # At the left screen edge the first characters of the title can be
+        # clipped. A fragment alone must never identify a different villager.
+        title = self.find(r"^(?:速)?向导(?:\]|】)?$", (0,180,150,220))
+        if title and title.score >= .75 and title.box.x <= 10:
+            name = self.find(r"芬|恩", (0,title.box.y+12,125,55))
+            if (name and name.score >= .75 and re.fullmatch(r"芬[一-龥]|[一-龥]恩", name.text.strip())
+                    and 14 <= name.box.y-title.box.y <= 40
+                    and abs(name.box.x+name.box.w/2-title.box.x-title.box.w/2) <= 30):
+                return name,255
+        return None,255
 
-    def player(self):
+    def player(self, anchor=None):
         position = super().player()
         if position:
             return position
-        anchor,_ = self.finn_anchor()
+        if anchor is None:
+            anchor,_ = self.finn_anchor()
         username = re.sub(r"\s", "", self.username).casefold()
-        if not anchor or len(username) < 6:
+        if not anchor:
+            return None
+        # A single OCR substitution in a three-character tag scores only 2/3
+        # in VillageHunt. Retry in the player area, excluding the account HUD.
+        if re.fullmatch(r"[一-龥]{3}", username):
+            candidates = []
+            for row in self.ocr(r".+", (400,180,480,300)):
+                text = re.sub(r"\s", "", row.text)
+                if (row.score >= .75 and re.fullmatch(r"[一-龥]{3}", text)
+                        and sum(a == b for a, b in zip(username, text)) >= 2):
+                    candidates.append(row)
+            if len(candidates) == 1:
+                box = candidates[0].box
+                return box.x+box.w/2,box.y+255
+        if len(username) < 6:
             return None
         # At Finn, the middle of the player tag can be overwritten by 芬恩
         # (observed: Ronot256 -> Ro萜恩56). Require both ends of the player's
@@ -302,7 +328,7 @@ class SlimeRace(VillageHunt):
                 self.click_row(choice, .9)
                 continue
             finn, feet_offset = self.finn_anchor()
-            player = self.player()
+            player = self.player(finn) if finn else None
             if finn and player:
                 self.approach_finn(finn,player,feet_offset)
             elif finn:

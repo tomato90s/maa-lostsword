@@ -211,12 +211,27 @@ class MaidCafe(VillageHunt):
 
     def price(self, food):
         y = food[4]
-        price = self.number((1070, y-22, 115, 42))
         coin = self.match(["local_maid_cafe_gold.png", "local_maid_cafe_gold_alt.png"],
-                          (1015, y-22, 70, 44), .9)
-        if price != food[3] or not coin:
-            raise RuntimeError(f"{food[1]}没有确认固定金币价格，不点单")
-        return price
+                          (1008, y-25, 80, 50), .9)
+        if not coin:
+            raise RuntimeError(f"{food[1]}没有确认固定金币价格：未识别金币图标，不点单")
+        # The icon and amount are centered together. A fixed left edge can
+        # truncate the leading digit of a six-digit price, e.g. 150,000.
+        x, _, w, _ = coin
+        start = x + w
+        # Stop before the heart on the right. A second read must not erase
+        # a leading digit or contradict a price seen by the detector.
+        roi = (start, y-16, 1161-start, 32)
+        prices = set()
+        for only_rec in (False, True):
+            rows = self.ocr(r".+", roi, only_rec=only_rec)
+            if len(rows) > 1:
+                raise RuntimeError(f"{food[1]}没有确认固定金币价格：金额分段，不点单")
+            if rows and (amount := unsigned_number(rows[0].text)) is not None:
+                prices.add(amount)
+        if prices != {food[3]}:
+            raise RuntimeError(f"{food[1]}没有确认固定金币价格：识别到{sorted(prices)}，预期{food[3]}，不点单")
+        return food[3]
 
     def stats(self):
         return [row.text for row in self.ocr(r".+", (615, 105, 590, 210))]

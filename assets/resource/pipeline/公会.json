@@ -101,12 +101,7 @@
         "recognition": {
             "type": "OCR",
             "param": {
-                "roi": [
-                    347,
-                    240,
-                    43,
-                    32
-                ],
+                "roi": [330, 220, 90, 65],
                 "expected": [
                     "简介"
                 ]
@@ -442,15 +437,11 @@
         }
     },
     "公会-已签到": {
+        "max_hit": 2,
         "recognition": {
             "type": "OCR",
             "param": {
-                "roi": [
-                    585,
-                    345,
-                    86,
-                    32
-                ],
+                "roi": [520, 320, 240, 75],
                 "expected": [
                     "您已签到"
                 ]
@@ -468,8 +459,8 @@
             }
         },
         "next": [
-            "公会-已签到-已关闭弹框",
-            "公会-已签到-Check"
+            "公会-已签到-Check",
+            "公会-已签到-已关闭弹框"
         ],
         "$__mpe_code": {
             "position": {
@@ -483,22 +474,15 @@
         ]
     },
     "公会-已签到-Check": {
+        "desc": "优先检查仍在前景的签到提示。仅由原关闭节点重试，不点击弹框正文。",
         "recognition": {
             "type": "OCR",
             "param": {
-                "roi": [
-                    585,
-                    345,
-                    86,
-                    32
-                ],
+                "roi": [520, 320, 240, 75],
                 "expected": [
                     "您已签到"
                 ]
             }
-        },
-        "action": {
-            "type": "Click"
         },
         "next": [
             "公会-已签到"
@@ -515,20 +499,14 @@
         ]
     },
     "公会-已签到-已关闭弹框": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "roi": [
-                    347,
-                    240,
-                    43,
-                    32
-                ],
-                "expected": [
-                    "简介"
-                ]
-            }
-        },
+        "desc": "确认已回到公会信息页。简介漏识别时同时核对信息页签和捐献入口。",
+        "recognition": {"type": "Or", "param": {"any_of": [
+            "公会-捐献-Check",
+            {"recognition": "And", "all_of": [
+                {"sub_name": "GuildInfo_Tab", "recognition": "OCR", "roi": [45, 66, 180, 58], "expected": ["^公会信息$"]},
+                {"sub_name": "GuildInfo_Donate", "recognition": "OCR", "roi": [430, 640, 140, 60], "expected": ["^捐献$"]}
+            ]}
+        ]}},
         "action": {
             "type": "Custom",
             "param": {

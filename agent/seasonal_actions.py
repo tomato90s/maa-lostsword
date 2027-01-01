@@ -375,6 +375,9 @@ class BingoCraft(SeasonalScreen):
         self.log(f"活动宾果抽取完成：共执行{rounds}轮")
         return rounds
 
+    def craft_prompt(self):
+        return self.find(r"^确定使用制作材料制作该道具吗[？?]?$", (465, 310, 350, 55))
+
     def craft(self, limit):
         self.open_menu("制作")
         ticket = self.select_activity_ticket()
@@ -427,22 +430,35 @@ class BingoCraft(SeasonalScreen):
         owned, required = self.material()
         if not self.recipe() or owned != before_coins or required != 20 * quantity or owned < required:
             raise RuntimeError("制作前配方、数量或材料用量不匹配，不制作")
+        if self.craft_prompt():
+            raise RuntimeError("已有未处理的材料确认框，不提交或确认制作")
         button = self.find(r"^制作$", (1090, 645, 175, 65))
         if not button:
             raise RuntimeError("未确认制作按钮")
         self.log(f"制作{quantity}张宾果票券，使用{required}{coin_name}")
         self.click_row(button, .8)
-        # One commit only: an uncertain response must never trigger another craft.
+        # Only this verified submission can authorize one material confirmation.
+        can_confirm = True
         until = time.monotonic() + 35
         while time.monotonic() < until:
             self.capture()
+            if self.craft_prompt():
+                if can_confirm and (confirm := self.find(r"^确认$", (490, 485, 300, 65))):
+                    can_confirm = False
+                    self.log(f"已核对{quantity}张票券的材料提示，仅确认一次使用{required}{coin_name}")
+                    self.click_row(confirm, .8)
+                else:
+                    self.pause(.5)
+                continue
             if self.close_reward():
+                can_confirm = False
                 continue
             if self.recipe():
                 tickets = self.number((1000, 15, 70, 40))
                 coins = self.number((1120, 15, 90, 40))
-                if (tickets == before_tickets + quantity and coins == before_coins - required
-                        ):
+                if tickets != before_tickets or coins != before_coins:
+                    can_confirm = False
+                if tickets == before_tickets + quantity and coins == before_coins - required:
                     # Both inventory balances independently prove the craft;
                     # the locked recipe counter can be unreadable after 5/5.
                     self.log(f"已确认票券{before_tickets}->{tickets}，{coin_name}{before_coins}->{coins}")
@@ -506,6 +522,18 @@ class RaidSweep(SeasonalScreen):
         return (self.find(r"(?:一)?键扫荡", (560, 85, 180, 60))
                 and self.find(r"Boss\s*Raid\s*Ticket", (500, 285, 290, 65)))
 
+    def check_first_challenge(self, pending=False):
+        if not self.find(r"^尚未进行过挑战[。.]?$", (510, 325, 260, 70)):
+            return
+        confirm = self.find(r"^确认$", (490, 435, 300, 70))
+        if confirm and not self.dialog():
+            # A rejected sweep cannot produce a receipt. Retire only that
+            # pending write so the user can run again after a manual battle.
+            if pending:
+                self.ledger({"status": "cancelled", "reason": "first_challenge_required"})
+            self.click_row(confirm, .8)
+        raise RuntimeError("个人突袭提示尚未进行过挑战，请先手动挑战一次当前领主，再执行免费扫荡")
+
     def free_remaining(self):
         rows = self.ocr(r".+", (880, 635, 160, 65))
         text = re.sub(r"\s", "", "".join(row.text for row in sorted(rows, key=lambda row: row.box.x))).replace("／", "/")
@@ -542,6 +570,7 @@ class RaidSweep(SeasonalScreen):
         stable_since = None
         for _ in range(16):
             self.capture()
+            self.check_first_challenge()
             if self.close_retry_notice():
                 raise RuntimeError("个人突袭提示请稍后再试，已关闭提示，本次未提交扫荡")
             if not self.dialog() and self.find(r"队伍编排", (65, 635, 160, 55)):
@@ -567,6 +596,7 @@ class RaidSweep(SeasonalScreen):
         last_tickets = last_free = None
         while time.monotonic() < until:
             self.capture()
+            self.check_first_challenge(pending=not reward)
             if self.close_retry_notice():
                 raise RuntimeError("个人突袭提示请稍后再试，已关闭提示；扫荡结果未确认，不重复提交")
             if self.close_reward():

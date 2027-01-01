@@ -1,4 +1,5 @@
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -10,6 +11,22 @@ RECOVERY = json.loads((ROOT / "assets/resource/pipeline/local_recovery.json").re
 
 
 class StartupRouteTests(unittest.TestCase):
+    def test_global_resource_only_overrides_the_login_recognizer(self):
+        interface = json.loads((ROOT / "assets/interface.json").read_text("utf-8"))
+        resources = {r["name"]: r["path"] for r in interface["resource"]}
+        self.assertEqual(resources["韩服"], ["./resource"])
+        self.assertEqual(resources["全球服"][:-1], resources["韩服"])
+        overlay = ROOT / "assets" / resources["全球服"][-1] / "pipeline/startup.json"
+        overrides = json.loads(overlay.read_text("utf-8"))
+        self.assertEqual(set(overrides), {"LinkStart"})
+        self.assertEqual(set(overrides["LinkStart"]), {"recognition"})
+        self.assertEqual(STARTUP["LinkStart"]["recognition"]["param"]["expected"], ["韩国"])
+        patterns = overrides["LinkStart"]["recognition"]["param"]["expected"]
+        for text in ("全球", "全 球 服", "全球服务器", "Global", "GLOBAL"):
+            self.assertTrue(any(re.search(p, text) for p in patterns), text)
+        for text in ("韩国", "全球公告", "全球排行榜", "全球服维护", "Global Chat", ""):
+            self.assertFalse(any(re.search(p, text) for p in patterns), text)
+
     def test_existing_village_and_its_menu_have_a_route_to_lobby(self):
         for nodes in (STARTUP["StartApp"]["next"], COMMON["ReturnMain"]["next"]):
             self.assertIn("[JumpBack]LocalVillageGoLobby", nodes)

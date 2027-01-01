@@ -1,0 +1,14 @@
+{
+    "LinkStart": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [20, 588, 230, 87],
+                "expected": [
+                    "^\\s*全\\s*球(\\s*服(务器)?)?\\s*$",
+                    "^\\s*[Gg][Ll][Oo][Bb][Aa][Ll]\\s*$"
+                ]
+            }
+        }
+    }
+}
