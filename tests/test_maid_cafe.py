@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -220,6 +221,17 @@ class MaidCafeTests(unittest.TestCase):
         caption = common["LocalVillageOpenMenu"]["recognition"]["param"]["all_of"][0]
         self.assertEqual(caption["sub_name"], "Village_AdventureCaption")
         self.assertLessEqual(caption["roi"][0] + caption["roi"][2], 1200)
+
+    def test_village_adventure_caption_tolerates_bright_wall_partial_ocr(self):
+        root = Path(__file__).resolve().parents[1]
+        common = json.loads((root / "assets/resource/pipeline/common.json").read_text("utf-8"))
+        all_of = common["LocalVillageOpenMenu"]["recognition"]["param"]["all_of"]
+        pattern = re.compile(all_of[0]["expected"][0])
+        self.assertEqual(all_of[1]["template"], ["local_village_attack.png"])
+        for text in ("冒险", "冒险+", "险", "冒"):
+            self.assertRegex(text, pattern)
+        for text in ("战斗", "大厅", "险恶", ""):
+            self.assertNotRegex(text, pattern)
 
     def run_cafe(self, model):
         with patch("agent.maid_cafe_actions.time.monotonic", lambda: model.clock):
